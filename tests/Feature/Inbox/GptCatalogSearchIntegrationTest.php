@@ -59,7 +59,7 @@ class GptCatalogSearchIntegrationTest extends TestCase
 
     public function test_model_can_search_the_catalog_when_the_initial_context_has_no_match(): void
     {
-        $wanted = Product::create(['sku' => 'AB-141', 'title' => 'Точна модель без залишку', 'sale_price' => 419, 'stock_qty' => 0, 'is_active' => true]);
+        $wanted = Product::create(['sku' => '80141', 'title' => 'Точна модель без залишку', 'sale_price' => 419, 'stock_qty' => 0, 'is_active' => true]);
         $wanted->variants()->create(['size' => '40/41', 'stock_qty' => 0, 'is_active' => true]);
         config(['services.openai.catalog_search' => true]);
         Http::preventStrayRequests();
@@ -67,7 +67,7 @@ class GptCatalogSearchIntegrationTest extends TestCase
             $outputs = collect($request->data()['input'])->where('type', 'function_call_output');
             if ($outputs->isEmpty()) {
                 return $this->modelResponse([['type' => 'function_call', 'call_id' => 'find-1', 'name' => 'search_catalog',
-                    'arguments' => json_encode(['query' => 'Артикул AB-141', 'size' => '40/41', 'category' => null, 'color' => null, 'max_price' => null], JSON_THROW_ON_ERROR)]]);
+                    'arguments' => json_encode(['query' => '80141', 'size' => '40/41', 'category' => null, 'color' => null, 'max_price' => null], JSON_THROW_ON_ERROR)]]);
             }
 
             $cards = json_decode($outputs->first()['output'], true, flags: JSON_THROW_ON_ERROR)['товари'];
@@ -78,7 +78,7 @@ class GptCatalogSearchIntegrationTest extends TestCase
                 'content' => [['type' => 'output_text', 'text' => 'Розміру 40/41 зараз немає.']]]]);
         }]);
 
-        $reply = app(CatalogAssistant::class)->reply('test-key', 'gpt-6.2-sol', [['role' => 'user', 'content' => 'Є артикул AB-141 у 40/41?']]);
+        $reply = app(CatalogAssistant::class)->reply('test-key', 'gpt-6.2-sol', [['role' => 'user', 'content' => 'Є артикул 80141 у 40/41?']]);
 
         $this->assertSame('Розміру 40/41 зараз немає.', $reply['text']);
         Http::assertSentCount(2);

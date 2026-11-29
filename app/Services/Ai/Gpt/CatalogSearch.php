@@ -84,7 +84,7 @@ final class CatalogSearch
         $purposes = array_intersect($category ?: ($exactRequired ? [] : $terms), self::PURPOSES);
         $categoryWordsRequired = array_diff($category, [...self::PURPOSES, 'капц']);
         $color = $color ?: array_intersect($latestTerms, self::COLORS);
-        if ($size === '' && preg_match('~(?<![\d.,])(\d{2}\s*/\s*\d{2})(?![\d.,/]|\s*(?:см|cm))~iu', $line, $pair)) {
+        if ($size === '' && preg_match('~(?<![\d.,])(\d{2}\s*[/–—-]\s*\d{2})(?![\d.,/]|\s*(?:см|cm))~iu', $line, $pair)) {
             $size = $this->sizeKey($pair[1]);
         }
         if ($size === '' && preg_match('~(?<!\p{L})розмір\p{L}*\h+(\d{2})(?![\d.,/]|\h*(?:см|cm))~iu', $line, $number)) {
@@ -99,12 +99,18 @@ final class CatalogSearch
             && preg_match('~(?<!\p{L})по\h+(\d{2,6}(?:[.,]\d{1,2})?)\h*(?:грн|₴)~iu', $line, $price)
             ? str_replace(',', '.', $price[1]) : null;
 
+        // Уточнення розміру для вже визначеної моделі не потребує підбору інших товарів.
+        $contextOnly = $canUseContext && $latestTerms === [] && ! $category && ! $color
+            && $maxPrice === null && $exactPrice === null ? ($exact ?: $contextIds) : [];
         $lineIds = $canUseContext && ! $category && ($color || $size !== '') ? ($exact ?: $contextIds) : [];
         $contextGroupIds = collect($lineIds)
             ->flatMap(fn ($id) => $groups->get($id, collect())->pluck('group_id'))
             ->unique()->all();
         $results = [];
         foreach ($products as $product) {
+            if ($contextOnly && ! in_array($product->id, $contextOnly, true)) {
+                continue;
+            }
             $title = $this->terms($product->title);
             $categoryTerms = $this->terms($product->category?->name ?? '');
             $memberships = $groups->get($product->id, collect());
@@ -112,8 +118,9 @@ final class CatalogSearch
             $sameLine = $contextGroupIds && $memberships->contains(fn ($group) => in_array($group->group_id, $contextGroupIds, true));
             $colorTerms = $this->terms($product->color?->name ?? $product->title);
             $isExact = in_array($product->id, $exact, true);
-            $stock = $product->variants->contains(fn ($variant) => $variant->stock_qty > 0
-                && ($size === '' || $this->sizeKey((string) $variant->size) === $size))
+            $variants = $size === '' ? $product->variants
+                : $product->variants->filter(fn ($variant) => $this->matchesSize((string) $variant->size, $size));
+            $stock = $variants->contains(fn ($variant) => $variant->stock_qty > 0)
                 || ($size === '' && $product->variants_count === 0 && $product->stock_qty > 0);
             $categoryWords = array_unique([...$categoryTerms, ...$groupTerms, ...$title]);
             $productPurposes = array_intersect($categoryTerms, self::PURPOSES)
@@ -123,7 +130,7 @@ final class CatalogSearch
                 || ($purposes && ! array_intersect($purposes, $productPurposes))
                 || array_diff($categoryWordsRequired, $categoryWords)
                 || (! $exactRequired && $color && ! array_intersect($color, $colorTerms))
-                || (! $exactRequired && $size !== '' && ! $product->variants->contains(fn ($variant) => $this->sizeKey((string) $variant->size) === $size))
+                || (! $exactRequired && ! $contextOnly && $size !== '' && $variants->isEmpty())
                 || ($maxPrice !== null && ($product->currency !== 'UAH' || $product->sale_price <= 0 || $product->sale_price > $maxPrice))
                 || ($exactPrice !== null && ($product->currency !== 'UAH' || $product->sale_price != $exactPrice))) {
                 continue;
@@ -143,7 +150,8 @@ final class CatalogSearch
                 'id' => $product->id,
                 'score' => ($isExact ? 1000 : 0) + ($sameLine ? 64 : 0) + count($matches) * 16
                     + count(array_intersect($terms, $title)) * 3 + count(array_intersect($terms, $groupTerms)) * 2
-                    + ($inContext ? 4 : 0) + ($stock ? 1 : 0),
+                    + ($inContext ? 4 : 0) + ($stock ? 1 : 0)
+                    + ($size !== '' && $variants->contains(fn ($variant) => $this->sizeKey((string) $variant->size) === $size) ? 2 : 0),
             ];
         }
 
@@ -152,7 +160,7 @@ final class CatalogSearch
         return ['product_ids' => array_slice(array_column($results, 'id'), 0, self::LIMIT), 'has_more' => count($results) > self::LIMIT];
     }
 
-    /** Звичайне число в репліці може бути розміром. Такі SKU шукаємо лише за явним маркером. */
+    /** Коротке число може бути розміром, тоді як довгий окремий номер часто є SKU. */
     private function exactIds(string $line, iterable $products): array
     {
         preg_match_all('/(?<![\p{L}\p{N}])#([1-9]\d{0,17})(?![\p{L}\p{N}\/-])/u', $line, $references);
@@ -169,7 +177,7 @@ final class CatalogSearch
                 $matchInText = preg_match('/\p{L}/u', $sku) && ($query === $sku
                     || (preg_match('/\p{N}/u', $sku)
                         && preg_match('~(?<![\p{L}\p{N}#_/\-])' . preg_quote($sku, '~') . '(?![\p{L}\p{N}_/\-])~u', $query)));
-                if (in_array($sku, $marked, true) || $matchInText) {
+                if (in_array($sku, $marked, true) || $matchInText || ($query === $sku && strlen($sku) >= 4 && ctype_digit($sku))) {
                     $ids[] = $product->id;
                     break;
                 }
@@ -187,9 +195,9 @@ final class CatalogSearch
 
     private function markedSkus(string $query): array
     {
-        preg_match_all('~(?<![\p{L}\p{N}])(?:sku|арт(?:икул\p{L}*|\.))[\h:№#\-]+([\p{L}\p{N}][\p{L}\p{N}_./\-]*)~u', $query, $matches);
+        preg_match_all('~(?<![\p{L}\p{N}])(?:sku|арт(?:икул\p{L}*|\.))[\h:№#«“"\x27\x60\-]+([\p{L}\p{N}][\p{L}\p{N}_./\-]*)~u', $query, $matches);
 
-        return array_map(fn ($sku) => rtrim($sku, '.'), $matches[1]);
+        return array_values(array_diff(array_map(fn ($sku) => rtrim($sku, '.'), $matches[1]), ['не', 'невідомий']));
     }
 
     private function terms(string $text): array
@@ -216,7 +224,17 @@ final class CatalogSearch
 
     private function sizeKey(string $text): string
     {
-        return preg_replace('/^(\d{2})-(\d{2})$/', '$1/$2', $this->identifier($text));
+        $key = preg_replace('/\h*\(\d{1,2}(?:[.,]\d{1,2})?\h*(?:см|cm)\)$/u', '', $this->identifier($text));
+
+        return preg_replace('/^(\d{2})-(\d{2})$/', '$1/$2', $key);
+    }
+
+    private function matchesSize(string $variant, string $requested): bool
+    {
+        $key = $this->sizeKey($variant);
+
+        return $key === $requested || (preg_match('/^\d{2}$/D', $requested)
+            && preg_match('~^\d{2}/\d{2}$~D', $key) && in_array($requested, explode('/', $key), true));
     }
 
     private function identifier(string $text): string

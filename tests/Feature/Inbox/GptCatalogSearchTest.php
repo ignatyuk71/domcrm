@@ -56,6 +56,8 @@ class GptCatalogSearchTest extends TestCase
         $this->assertSame($outsideWhite->id, $search->search('А білі?', [], [$outside->id])['product_ids'][0]);
         $this->assertSame([$unrelatedWhite->id], $search->search('А домашні білі?', [], [$outside->id])['product_ids']);
         $this->assertSame([$outside->id], $search->search('Є в наявності?', [], [$outside->id])['product_ids']);
+        $this->assertSame([$outside->id], $search->search('А ці є в розмірі 40/41?', [], [$outside->id])['product_ids']);
+        $this->assertSame([$outside->id], $search->search('А ці є в розмірі 37?', [], [$outside->id])['product_ids']);
         $this->assertSame([$outside->id], $search->search('38', [], [$outside->id])['product_ids']);
         $this->assertSame([], $search->search('Я вже оплатила доставку', [], [$outside->id])['product_ids']);
     }
@@ -86,6 +88,20 @@ class GptCatalogSearchTest extends TestCase
         $this->assertSame($wrongSize->id, $search->search('Halluci', array_replace($filters, ['size' => '40']))['product_ids'][0]);
         $this->assertSame($matches[0], $search->search('Устілка 26 см', [], [$matches[0]])['product_ids'][0]);
         $this->assertSame($expensive->id, $search->search('Які є по 500,01 грн?')['product_ids'][0]);
+    }
+
+    public function test_single_size_finds_a_paired_label_and_keeps_pair_requests_exact(): void
+    {
+        $product = $this->product('Капці Мрія', ['sku' => '10007']);
+        $product->variants()->create(['size' => '38/39 (25 см)', 'stock_qty' => 2]);
+        $search = app(CatalogSearch::class);
+
+        $this->assertSame([$product->id], $search->search('10007')['product_ids']);
+        $this->assertSame([$product->id], $search->search('артикул «10007»')['product_ids']);
+        $this->assertSame([$product->id], $search->search('Капці Мрія, розмір 38')['product_ids']);
+        $this->assertSame([$product->id], $search->search('Капці Мрія', ['size' => '38/39'])['product_ids']);
+        $this->assertSame([], $search->search('Капці Мрія', ['size' => '39/40'])['product_ids']);
+        $this->assertSame([], $search->search('38')['product_ids']);
     }
 
     private function product(string $title, array $attributes = []): Product
