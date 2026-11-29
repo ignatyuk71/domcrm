@@ -28,6 +28,8 @@ class InboxConversationRefreshTest extends TestCase
             'text' => 'Локальна відповідь', 'sent_at' => now()->subDay(),
             'context' => $context, 'attachments' => $attachments,
         ]);
+        // Порядок ключів JSON-об’єктів після збереження залежить від СУБД.
+        $storedReply = $reply->fresh();
         $conversation->update([
             'last_message_at' => $reply->sent_at, 'last_message_text' => $reply->text,
             'last_message_direction' => 'out', 'unread_count' => 2,
@@ -47,8 +49,8 @@ class InboxConversationRefreshTest extends TestCase
         $reply->refresh();
         $this->assertSame('ai', $reply->sender);
         $this->assertSame('Локальна відповідь', $reply->text);
-        $this->assertSame($context, $reply->context);
-        $this->assertSame($attachments, $reply->attachments);
+        $this->assertSame($storedReply->context, $reply->context);
+        $this->assertSame($storedReply->attachments, $reply->attachments);
         $this->assertDatabaseHas('inbox_messages', [
             'inbox_conversation_id' => $conversation->id, 'external_message_id' => 'new', 'direction' => 'in',
         ]);
