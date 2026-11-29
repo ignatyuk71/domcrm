@@ -40,28 +40,14 @@ class MetaWebhookProcessor
         return hash_equals($expected, $signatureHeader);
     }
 
-    /** Обробити payload. Повертає кількість збережених повідомлень. */
-    public function process(array $payload): int
+    /** Обробити одну подію. Виняток дозволяє повторити лише цю подію. */
+    public function processEvent(string $channel, string $kind, array $entry, array $event, string $eventKey): bool
     {
-        $channel = ($payload['object'] ?? null) === 'instagram' ? 'instagram' : 'facebook';
-        $stored = 0;
-
-        foreach ($payload['entry'] ?? [] as $entry) {
-            foreach ($entry['messaging'] ?? [] as $event) {
-                if ($this->handleEvent($entry, $event, $channel)) {
-                    $stored++;
-                }
-            }
-
-            // Коментарі під постами приходять окремим каналом — entry.changes.
-            foreach ($entry['changes'] ?? [] as $change) {
-                if ($this->handleCommentChange($entry, $change, $channel)) {
-                    $stored++;
-                }
-            }
-        }
-
-        return $stored;
+        return match ($kind) {
+            'messaging' => $this->handleEvent($entry, $event, $channel, $eventKey),
+            'changes' => $this->handleCommentChange($entry, $event, $channel),
+            default => false,
+        };
     }
 
     /**
@@ -96,9 +82,9 @@ class MetaWebhookProcessor
             : now();
 
         // Watermark лише вперед.
-        if (!$conversation->last_read_at || $readAt->gt($conversation->last_read_at)) {
-            $conversation->update(['last_read_at' => $readAt]);
-        }
+        InboxConversation::query()->whereKey($conversation->id)
+            ->where(fn ($query) => $query->whereNull('last_read_at')->orWhere('last_read_at', '<', $readAt))
+            ->update(['last_read_at' => $readAt]);
     }
 
     /** Коментар з вебхука (FB field=feed item=comment / IG field=comments). */
@@ -153,22 +139,24 @@ class MetaWebhookProcessor
 
         [$postExcerpt, $postImage] = $this->postPreview($connection, $postId, $channel);
 
-        $comment = InboxComment::create([
+        $comment = InboxComment::query()->createOrFirst(['comment_id' => $commentId], [
             'meta_connection_id' => $connection->id,
             'channel' => $channel,
             'post_id' => $postId,
             'post_excerpt' => $postExcerpt,
             'post_image' => $postImage,
-            'comment_id' => $commentId,
             'parent_comment_id' => $parent,
             'from_id' => (string) $fromId,
             'from_name' => $fromName,
             'text' => $text,
             'commented_at' => $at,
         ]);
+        if (!$comment->wasRecentlyCreated) {
+            return false;
+        }
 
         // Автоворонка: ШІ відповідає в директ ПІСЛЯ того, як вебхук віддав 200.
-        \App\Jobs\AiReplyToComment::dispatchAfterResponse($comment->id);
+        DB::afterCommit(fn () => \App\Jobs\AiReplyToComment::dispatchAfterResponse($comment->id));
 
         return true;
     }
@@ -205,7 +193,7 @@ class MetaWebhookProcessor
         }
     }
 
-    private function handleEvent(array $entry, array $event, string $channel): bool
+    private function handleEvent(array $entry, array $event, string $channel, string $eventKey): bool
     {
         // Подія «прочитано» (FB message_reads / IG seen): клієнт відкрив чат.
         if (isset($event['read'])) {
@@ -253,7 +241,9 @@ class MetaWebhookProcessor
         }
 
         $mid = $message['mid'] ?? null;
-        if ($mid && InboxMessage::where('external_message_id', $mid)->exists()) {
+        // Для події без mid ключ лишається сталим при повторній спробі.
+        $externalId = $mid ?: 'meta-event-'.$eventKey;
+        if (InboxMessage::where('external_message_id', $externalId)->exists()) {
             return false; // дубль
         }
 
@@ -318,18 +308,21 @@ class MetaWebhookProcessor
             ? Carbon::createFromTimestampMs((int) $event['timestamp'])->setTimezone(config('app.timezone'))
             : now();
 
-        [$msg, $conversation] = DB::transaction(function () use ($conversation, $isEcho, $isOurPrivateReply, $mid, $text, $attachments, $context, $sentAt): array {
+        [$msg, $conversation] = DB::transaction(function () use ($conversation, $isEcho, $isOurPrivateReply, $externalId, $text, $attachments, $context, $sentAt): array {
             $conversation = InboxConversation::query()->lockForUpdate()->findOrFail($conversation->id);
-            $msg = InboxMessage::create([
+            $attributes = [
                 'inbox_conversation_id' => $conversation->id,
                 'direction' => $isEcho ? 'out' : 'in',
                 'sender' => $isEcho ? ($isOurPrivateReply ? 'ai' : 'agent') : 'contact',
-                'external_message_id' => $mid,
                 'text' => $text,
                 'attachments' => $attachments ?: null,
                 'context' => $context,
                 'sent_at' => $sentAt,
-            ]);
+            ];
+            $msg = InboxMessage::query()->createOrFirst(['external_message_id' => $externalId], $attributes);
+            if (!$msg->wasRecentlyCreated) {
+                return [null, $conversation];
+            }
 
             if (!$conversation->last_message_at || $sentAt->gte($conversation->last_message_at)) {
                 $conversation->update([
@@ -342,47 +335,46 @@ class MetaWebhookProcessor
                 $conversation->increment('unread_count');
             }
 
-            return [$msg, $conversation];
-        });
-
-        // Посилання Meta тимчасові → докачуємо медіа собі вже після відповіді вебхуку.
-        if ($attachments) {
-            \App\Jobs\PersistInboxAttachments::dispatchAfterResponse($msg->id);
-        }
-
-        // Оператор відповів прямо у ФБ/IG (не через CRM і не наш бот) → липка пауза ШІ
-        // + прибираємо прапор «потрібен IBAN» (працівник уже в розмові).
-        if ($isEcho && !$isOurPrivateReply) {
-            $data = ['ai_order_needs_iban' => false];
-            $minutes = (int) (\App\Models\AiSetting::global()->operator_pause_minutes ?? 3);
-            if ($minutes > 0) {
-                $data['ai_paused_until'] = now()->addMinutes($minutes);
-            }
-            $conversation->update($data);
-        }
-
-        if (!$isEcho) {
-            if (app(\App\Services\Ai\Channels\ProviderPolicy::class)->selected() === 'gpt') {
-                app(\App\Services\Ai\Gpt\MessageBuffer::class)->received($msg);
-                // Поки оброблявся вебхук, попередній хід міг завершити заявку.
-                $conversation->refresh();
-            }
-
-            // AI-агент: думає вже ПІСЛЯ того, як вебхук віддав фейсбуку 200.
-            if ($conversation->ai_enabled) {
-                AiRespondToMessage::dispatchAfterResponse($conversation->id, $msg->id);
-            } elseif ($conversation->ai_order_handled_at === null
+            // Оновлення діалогу і запис повідомлення мають завершитися разом.
+            if ($isEcho && !$isOurPrivateReply) {
+                $data = ['ai_order_needs_iban' => false];
+                $minutes = (int) (\App\Models\AiSetting::global()->operator_pause_minutes ?? 3);
+                if ($minutes > 0) {
+                    $data['ai_paused_until'] = now()->addMinutes($minutes);
+                }
+                $conversation->update($data);
+            } elseif (!$isEcho && !$conversation->ai_enabled && $conversation->ai_order_handled_at === null
                 && $conversation->chatStatus?->code === 'ai_order') {
-                // Клієнт пише ПІСЛЯ фіксації ШІ-замовлення, поки менеджер його ще
-                // не обробив (бот уже вимкнений) → червона мітка, щоб повідомлення
-                // не висіло без відповіді (кейс conv 599, 20.07 01:27).
+                // Оператор має побачити нову репліку до завершення обробки замовлення.
                 $needsHuman = \App\Models\ChatStatus::firstOrCreate(
                     ['code' => 'needs_human'],
                     ['name' => 'Потрібна увага', 'icon' => '🔴', 'color' => '#dc2626', 'sort_order' => 0]
                 );
                 $conversation->update(['chat_status_id' => $needsHuman->id]);
             }
+
+            return [$msg, $conversation];
+        }, 3);
+        if (!$msg) {
+            return false;
         }
+
+        DB::afterCommit(function () use ($msg, $conversation, $isEcho, $attachments): void {
+            // Посилання Meta тимчасові, тому завантажуємо медіа після підтвердження прийому.
+            if ($attachments) {
+                \App\Jobs\PersistInboxAttachments::dispatchAfterResponse($msg->id);
+            }
+            if (!$isEcho) {
+                if (app(\App\Services\Ai\Channels\ProviderPolicy::class)->selected() === 'gpt') {
+                    app(\App\Services\Ai\Gpt\MessageBuffer::class)->received($msg);
+                    // Поки оброблявся вебхук, попередній хід міг завершити заявку.
+                    $conversation->refresh();
+                }
+                if ($conversation->ai_enabled) {
+                    AiRespondToMessage::dispatchAfterResponse($conversation->id, $msg->id);
+                }
+            }
+        });
 
         return true;
     }

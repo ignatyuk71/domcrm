@@ -62,6 +62,13 @@ Schedule::command('packing:auto-release')
     ->onOneServer()
     ->description('Автоматичне розблокування завислих пакувань');
 
+Schedule::command('meta:process-webhooks')
+    ->everyMinute()
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->runInBackground()
+    ->description('Відновлення та повторна обробка збережених вебхуків Meta');
+
 Schedule::command('ai:sweep')
     ->everyMinute()
     ->withoutOverlapping()
