@@ -3,7 +3,7 @@
 namespace App\Services\Ai\Channels;
 
 use App\Models\{AiChannelSetting, AiPhoto, AiSetting, ChatStatus, GptInboxReply, InboxConversation};
-use App\Services\Ai\Gpt\{CatalogAssistant, DeliveryImage, GptFailure, OrderTexts};
+use App\Services\Ai\Gpt\{CatalogAssistant, DeliveryImage, GptFailure, OrderTexts, PhotoResendRequest};
 use App\Services\Ai\Gpt\ConversationOpening;
 use App\Services\Ai\{AiAgentService, OutgoingMessageWriter};
 use App\Services\Meta\MetaSendService;
@@ -13,7 +13,8 @@ use Illuminate\Http\Client\ConnectionException;
 class GptInboxAgent
 {
     public function __construct(private CatalogAssistant $assistant, private GptHistory $history,
-        private OutgoingMessageWriter $writer, private MetaSendService $send, private DeliveryImage $images) {}
+        private OutgoingMessageWriter $writer, private MetaSendService $send, private DeliveryImage $images,
+        private PhotoResendRequest $photoResend) {}
 
     public function respond(InboxConversation $conversation, int $messageId): array
     {
@@ -40,11 +41,14 @@ class GptInboxAgent
         if ($reply && $reply->provider_version !== $conversation->ai_provider_version) return ['status' => 'skipped_stale'];
         if (! $reply) {
             $hasBatch = $this->history->hasPendingBatch($conversation);
+            $resendPhotos = $this->photoResend->photos($conversation, $last);
             $hasCommentContext = $this->history->hasCommentContext($conversation);
             $attachments = collect($last->attachments ?? []);
             $voice = ! $hasCommentContext && ! $hasBatch && trim((string) $last->text) === ''
                 && $attachments->isNotEmpty() && $attachments->every(fn ($a) => ($a['type'] ?? '') === 'audio');
-            if ($voice) {
+            if ($resendPhotos !== [] && ! $hasBatch && empty($checkoutData['completion_pending'])) {
+                $result = ['text' => '', 'photos' => $resendPhotos, 'checkout_messages' => [], 'checkout' => null, 'photo_resend_only' => true];
+            } elseif ($voice) {
                 $result = ['text' => OrderTexts::all()['voice_reject'], 'photos' => [], 'checkout_messages' => [], 'checkout' => $checkoutData];
             } elseif (! $hasCommentContext && ! $hasBatch && ($opening = ConversationOpening::reply($conversation, $last)) !== null) {
                 $result = ['text' => $opening, 'photos' => [], 'checkout_messages' => [], 'checkout' => $checkoutData];
@@ -56,7 +60,8 @@ class GptInboxAgent
                 if (! $input) return ['status' => 'skipped_empty_history'];
                 $recentIds = $conversation->messages()->where('direction', 'out')->latest('id')->limit(10)->pluck('attachments')
                     ->filter()->flatten(1)->pluck('ai_photo_id')->filter()->map(fn ($id) => (int) $id)->all();
-                $catalogContext = config('services.openai.catalog_search', false) ? [$this->history->catalogContext()] : [];
+                $catalogContext = config('services.openai.catalog_search', false) ? $this->history->catalogContext() : [];
+                if ($resendPhotos !== []) $catalogContext['resend_photos'] = $resendPhotos;
                 $result = $this->assistant->reply($settings->gpt_api_key, $settings->gpt_model, $input,
                     $checkoutData, $conversation->meta_connection_id, $recentIds,
                     [
@@ -66,7 +71,7 @@ class GptInboxAgent
                         'consultation_request' => ConversationOpening::isAdvice($last),
                         'has_image' => $this->history->hasCurrentImage(),
                         'receipt_message_id' => $this->history->receiptMessageId(),
-                    ], ...$catalogContext);
+                    ], ...($catalogContext === [] ? [] : [$catalogContext]));
             }
             app(DispatchContext::class)->assertCurrent();
             unset($result['output']);
@@ -124,7 +129,7 @@ class GptInboxAgent
             return ['status' => 'skipped_stale_late'];
         }
         app(DispatchContext::class)->assertCurrent();
-        $this->saveCheckout($conversation, $result['checkout']);
+        if (empty($result['photo_resend_only'])) $this->saveCheckout($conversation, $result['checkout']);
         $reply->update(['status' => 'sent']);
         return ['status' => 'replied', 'tokens_in' => $reply->tokens_in, 'tokens_out' => $reply->tokens_out];
     }

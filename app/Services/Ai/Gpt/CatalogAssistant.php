@@ -40,11 +40,15 @@ class CatalogAssistant
             $tools = array_values(array_filter($tools, fn ($tool) => $tool['name'] !== 'escalate_to_manager'));
         }
         $history = [];
-        $photos = [];
+        $photos = array_column($catalogContext['resend_photos'] ?? [], null, 'id');
+        $hasRequestedResend = $photos !== [];
+        if ($hasRequestedResend) {
+            $instructions .= "\nСистема додасть саме те фото, яке клієнт попросив повторити. Відповідай на решту реплік у цьому ході. Повторно викликати send_photos для цього фото не потрібно.";
+        }
         $texts = [];
         $tokensIn = $tokensOut = 0;
         $photoClaim = false;
-        $photoToolCalled = false;
+        $photoToolCalled = $hasRequestedResend;
         $repaired = false;
         $deadline = microtime(true) + 70;
         for ($round = 0; $round <= 5; $round++) {
@@ -103,7 +107,7 @@ class CatalogAssistant
                 $output = $this->execute($call, $photos, $recentPhotoIds, $checkout, $catalogPhotos);
                 if ($call['name'] === 'send_photos') {
                     $photoToolCalled = true;
-                    $output['система'] = in_array('надіслано', $output, true)
+                    $output['система'] = $hasRequestedResend || in_array('надіслано', $output, true)
                         ? ConversationNotes::PHOTOS_SENT_NOTE : ConversationNotes::PHOTOS_SKIPPED_NOTE;
                     // Виклик інструмента, навіть із пропущеними дублями, вже виконав перевірку фото.
                     $photoClaim = false;
