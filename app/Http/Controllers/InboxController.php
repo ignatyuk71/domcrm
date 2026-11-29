@@ -10,12 +10,14 @@ use App\Models\MetaConnection;
 use App\Models\Order;
 use App\Models\SavedFile;
 use App\Services\Ai\AiAgentService;
+use App\Services\Meta\InboxReceiptStorage;
 use App\Services\Meta\MetaSendService;
 use App\Services\Meta\MetaSyncService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class InboxController extends Controller
 {
@@ -105,7 +107,7 @@ class InboxController extends Controller
     }
 
     /** Повідомлення діалогу + позначити прочитаним. */
-    public function messages(InboxConversation $conversation)
+    public function messages(InboxConversation $conversation, InboxReceiptStorage $receipts)
     {
         $conversation->loadMissing(['connection:id,page_name,page_id', 'contact:id,name,external_id,profile_pic,meta_connection_id,channel']);
 
@@ -127,7 +129,7 @@ class InboxController extends Controller
         $activeSourceCard = $activeSource ? $presenter->forSource($activeSource, $conversation) : null;
         if ($activeSourceCard && isset($activeSource['_message_id'])) $sourceCards[$activeSource['_message_id']] ??= $activeSourceCard;
 
-        $messages = $items->map(function (InboxMessage $m) use ($quoted, $sourceCards) {
+        $messages = $items->map(function (InboxMessage $m) use ($quoted, $sourceCards, $receipts, $conversation) {
             $ctx = null;
             $c = $m->context;
             if (isset($sourceCards[$m->id])) {
@@ -135,7 +137,10 @@ class InboxController extends Controller
             } elseif ($c && ($c['type'] ?? '') !== 'gpt_comment') {
                 if (($c['type'] ?? '') === 'reply') {
                     $q = $quoted[$c['mid'] ?? ''] ?? null;
-                    $qImage = $q ? collect($q->attachments ?? [])->map(fn ($a) => $this->attachmentUrl($a))->first(fn ($u) => $u) : null;
+                    $qImage = $q ? collect($q->attachments ?? [])
+                        ->reject($receipts->isPdfAttachment(...))
+                        ->map(fn (array $attachment) => $this->attachmentUrl($attachment, $q->direction === 'in'))
+                        ->first(fn ($url) => $url) : null;
                     $ctx = [
                         'type' => 'reply',
                         'text' => $q ? mb_substr((string) ($q->text ?: ($qImage ? 'фото' : 'повідомлення')), 0, 120) : 'повідомлення',
@@ -155,10 +160,23 @@ class InboxController extends Controller
                 'direction' => $m->direction,
                 'sender' => $m->sender,
                 'text' => $m->text,
-                'attachments' => collect($m->attachments ?? [])->map(fn ($a) => [
-                    'type' => $a['type'] ?? null,
-                    'url' => $this->attachmentUrl($a),
-                ])->values()->all(),
+                'attachments' => collect($m->attachments ?? [])->map(function (array $attachment, int $index) use ($m, $conversation, $receipts) {
+                    if ($receipts->reference($attachment) !== null) {
+                        return [
+                            'type' => 'file',
+                            'url' => route('inbox.receiptAttachment', [$conversation, $m, $index]),
+                        ];
+                    }
+
+                    $incoming = $m->direction === 'in';
+
+                    return [
+                        'type' => $attachment['type'] ?? null,
+                        'url' => $incoming && $receipts->isPdfAttachment($attachment)
+                            ? null
+                            : $this->attachmentUrl($attachment, $incoming),
+                    ];
+                })->values()->all(),
                 'context' => $ctx,
                 'sent_at_human' => ($m->sent_at ?? $m->created_at)?->format('d.m H:i'),
             ];
@@ -205,6 +223,28 @@ class InboxController extends Controller
             ],
             'messages' => $messages,
         ]);
+    }
+
+    /** PDF-квитанція з конкретного повідомлення в чаті. */
+    public function receiptAttachment(
+        InboxConversation $conversation,
+        InboxMessage $message,
+        string $attachment,
+        InboxReceiptStorage $receipts,
+    ): BinaryFileResponse {
+        $record = $message->attachments[$attachment] ?? null;
+        $reference = is_array($record) ? $receipts->reference($record) : null;
+        $path = $reference === null ? null : $receipts->path($reference, allowLegacy: true);
+        abort_unless($path !== null && is_readable($path)
+            && (new \finfo(FILEINFO_MIME_TYPE))->file($path) === 'application/pdf', 404);
+
+        return new BinaryFileResponse($path, headers: [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename=receipt.pdf',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+            'Referrer-Policy' => 'no-referrer',
+        ], public: false, autoLastModified: false);
     }
 
     /** Відповісти клієнту (Send API) + зберегти вихідне. */
@@ -735,10 +775,20 @@ class InboxController extends Controller
         return $externalId ? ('Клієнт ' . substr($externalId, -6)) : 'Клієнт';
     }
 
-    /** Локальна копія вкладення (посилання Meta протухають), інакше — віддалений url. */
-    private function attachmentUrl(array $a): ?string
+    /** Локальна копія вкладення або посилання на медіа відомого типу. */
+    private function attachmentUrl(array $attachment, bool $incoming): ?string
     {
-        return !empty($a['local']) ? url($a['local']) : ($a['url'] ?? null);
+        if (!empty($attachment['local'])) {
+            return url($attachment['local']);
+        }
+
+        // Поки тип завантажених байтів невідомий, посилання на вхідне вкладення може розкрити квитанцію.
+        $type = strtolower(trim((string) ($attachment['type'] ?? '')));
+        if ($incoming && in_array($type, ['', 'file', 'application/octet-stream'], true)) {
+            return null;
+        }
+
+        return $attachment['url'] ?? null;
     }
 
     /**

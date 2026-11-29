@@ -8,6 +8,7 @@ use App\Models\InboxConversation;
 use App\Models\InboxMessage;
 use App\Models\MetaConnection;
 use App\Services\Meta\InboxMediaStore;
+use App\Services\Meta\InboxReceiptStorage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -24,6 +25,10 @@ class InboxMediaStoreTest extends TestCase
     {
         foreach ($this->createdFiles as $rel) {
             @unlink(public_path($rel));
+            $private = app(InboxReceiptStorage::class)->path($rel);
+            if ($private !== null) {
+                @unlink($private);
+            }
         }
         parent::tearDown();
     }
@@ -93,27 +98,36 @@ class InboxMediaStoreTest extends TestCase
         }
     }
 
-    public function test_generic_header_accepts_pdf_bytes_and_rejects_html_bytes(): void
+    public function test_pdf_bytes_are_private_even_with_generic_or_incorrect_content_type(): void
     {
         $pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF";
         $headers = ['Content-Type' => 'application/octet-stream'];
         Http::fake([
             'https://cdn.example/receipt' => Http::response($pdf, 200, $headers),
+            'https://cdn.example/receipt-incorrect-type' => Http::response($pdf, 200, ['Content-Type' => 'image/jpeg']),
             'https://cdn.example/unsafe' => Http::response('<!doctype html><html><body>Сторінка</body></html>', 200, $headers),
+            'https://cdn.example/unsafe-pdf' => Http::response('<!doctype html><html><body>Сторінка</body></html>', 200, ['Content-Type' => 'application/pdf']),
         ]);
 
         $msg = $this->makeMessage([
             ['type' => 'file', 'url' => 'https://cdn.example/receipt'],
+            ['type' => 'file', 'url' => 'https://cdn.example/receipt-incorrect-type'],
             ['type' => 'file', 'url' => 'https://cdn.example/unsafe'],
+            ['type' => 'file', 'url' => 'https://cdn.example/unsafe-pdf'],
         ]);
         (new PersistInboxAttachments($msg->id))->handle(new InboxMediaStore());
         $this->rememberLocal($msg);
 
-        [$receipt, $unsafe] = $msg->fresh()->attachments;
-        $this->assertStringEndsWith('.pdf', $receipt['local']);
-        $this->assertSame($pdf, file_get_contents(public_path($receipt['local'])));
-        $this->assertArrayNotHasKey('local', $unsafe);
-        $this->assertTrue($unsafe['dead']);
+        [$receipt, $mislabeled, $unsafe, $unsafePdf] = $msg->fresh()->attachments;
+        foreach ([$receipt, $mislabeled] as $attachment) {
+            $this->assertStringEndsWith('.pdf', $attachment['local']);
+            $this->assertFileDoesNotExist(public_path($attachment['local']));
+            $this->assertSame($pdf, file_get_contents(app(InboxReceiptStorage::class)->path($attachment['local'])));
+        }
+        foreach ([$unsafe, $unsafePdf] as $attachment) {
+            $this->assertArrayNotHasKey('local', $attachment);
+            $this->assertTrue($attachment['dead']);
+        }
     }
 
     public function test_dead_link_marked_dead_and_not_retried(): void

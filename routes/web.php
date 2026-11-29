@@ -170,6 +170,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/api/inbox/board', [InboxController::class, 'boardData'])->name('inbox.boardData');
         Route::get('/api/inbox/conversations', [InboxController::class, 'conversations'])->name('inbox.conversations');
         Route::get('/api/inbox/conversations/{conversation}/messages', [InboxController::class, 'messages'])->name('inbox.messages');
+        Route::get('/api/inbox/conversations/{conversation}/messages/{message}/receipts/{attachment}', [InboxController::class, 'receiptAttachment'])
+            ->scopeBindings()->whereNumber(['conversation', 'message', 'attachment'])->name('inbox.receiptAttachment');
         Route::get('/api/inbox/conversations/{conversation}/preview', [InboxController::class, 'preview'])->name('inbox.preview');
         Route::post('/api/inbox/conversations/{conversation}/send', [InboxController::class, 'send'])->name('inbox.send');
         Route::post('/api/inbox/sync', [InboxController::class, 'sync'])->name('inbox.sync');

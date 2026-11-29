@@ -5,11 +5,13 @@ namespace Tests\Feature\Inbox;
 use App\Models\{AiChannelSetting, AiSetting, GptInboxReply, InboxContact, InboxConversation, InboxMessage, MetaConnection, OrderPayment, Product};
 use App\Services\Ai\Channels\{Dispatcher, GptHistory};
 use App\Services\Ai\Gpt\{CheckoutPricing, CheckoutSession};
+use App\Services\Meta\InboxReceiptStorage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\{File, Http};
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class GptReceiptAttachmentsTest extends TestCase
@@ -66,6 +68,39 @@ class GptReceiptAttachmentsTest extends TestCase
         $this->assertPdfInput($parts, $pdf);
         $this->assertSame($receipt->id, $history->receiptMessageId());
         Http::assertSent(fn (Request $request) => $request->url() === $url && $request->method() === 'GET');
+    }
+
+    #[TestWith(['file', true])]
+    #[TestWith(['application/pdf', false])]
+    public function test_pdf_is_read_from_private_storage_using_a_saved_crm_reference(string $type, bool $hasLocal): void
+    {
+        $conversation = $this->conversation();
+        $paymentRequestId = $this->requestPayment($conversation);
+        $pdf = $this->pdf();
+        $storage = app(InboxReceiptStorage::class);
+        $result = $storage->store($pdf);
+        $reference = $result['local'] ?? null;
+        $this->assertIsString($reference);
+        $path = $storage->path($reference);
+        $this->assertIsString($path);
+
+        try {
+            $this->assertFileDoesNotExist(public_path($reference));
+            $attachment = $hasLocal
+                ? ['type' => $type, 'local' => $reference, 'url' => 'https://scontent.fbcdn.net/expired-fixture']
+                : ['type' => $type, 'url' => rtrim(config('app.url'), '/').'/'.$reference];
+            $receipt = $this->incoming($conversation, attachment: $attachment);
+            Http::fake();
+
+            $history = new GptHistory;
+            $parts = $this->parts($history->build($conversation, $paymentRequestId));
+
+            $this->assertPdfInput($parts, $pdf);
+            $this->assertSame($receipt->id, $history->receiptMessageId());
+            Http::assertNothingSent();
+        } finally {
+            File::delete($path);
+        }
     }
 
     public function test_pdf_stays_available_after_an_intermediate_reply_until_the_current_payment_request_is_resolved(): void

@@ -4,6 +4,7 @@ namespace App\Services\Ai\Channels;
 
 use App\Models\{AiPhoto, AiRun, GptInboxReply, InboxConversation};
 use App\Services\Ai\Gpt\CommentContextStore;
+use App\Services\Meta\InboxReceiptStorage;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\Http;
 class GptHistory
 {
     private const IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    private const PDF_ATTACHMENT_TYPES = ['file', 'application/pdf'];
     private const MAX_MEDIA_BYTES = 4 * 1024 * 1024;
 
     private const COMMENT_CONTEXT_RULE = <<<'RULE'
@@ -170,7 +172,8 @@ RULE;
 
     private function isPdfCandidate(array $attachment): bool
     {
-        if (($attachment['type'] ?? 'file') !== 'file') return false;
+        $type = $attachment['type'] ?? 'file';
+        if (! in_array($type, self::PDF_ATTACHMENT_TYPES, true)) return false;
         if ($path = $this->localMediaPath($attachment)) {
             return (new \finfo(FILEINFO_MIME_TYPE))->file($path) === 'application/pdf';
         }
@@ -180,7 +183,7 @@ RULE;
         }
         $path = (string) ($attachment['local'] ?? parse_url($url, PHP_URL_PATH));
 
-        return str_ends_with(strtolower($path), '.pdf');
+        return $type === 'application/pdf' || str_ends_with(strtolower($path), '.pdf');
     }
 
     /** Один документ після чинних реквізитів, у тому числі після уточнення доставки. */
@@ -190,7 +193,7 @@ RULE;
         foreach ($messages->reverse() as $message) {
             if ($message->direction !== 'in' || $message->id <= $receiptAfterId) continue;
             foreach (array_reverse($message->attachments ?? []) as $attachment) {
-                if (($attachment['type'] ?? 'file') !== 'file') continue;
+                if (! in_array($attachment['type'] ?? 'file', self::PDF_ATTACHMENT_TYPES, true)) continue;
                 $local = $this->localMediaPath($attachment);
                 $url = (string) ($attachment['url'] ?? '');
                 if ($local && (new \finfo(FILEINFO_MIME_TYPE))->file($local) !== 'application/pdf') continue;
@@ -300,6 +303,14 @@ RULE;
     /** Єдина перевірка дозволеного локального шляху та граничного розміру. */
     private function localMediaPath(array $attachment): ?string
     {
+        $receipts = app(InboxReceiptStorage::class);
+        if (($reference = $receipts->reference($attachment)) !== null) {
+            // Стара копія може залишатися в попередньому каталозі до завершення перенесення.
+            $path = $receipts->path($reference, allowLegacy: true);
+
+            return $path !== null && ($size = filesize($path)) !== false && $size <= self::MAX_MEDIA_BYTES ? $path : null;
+        }
+
         $relative = ltrim((string) ($attachment['local'] ?? ''), '/');
         if ($relative === '') {
             $url = (string) ($attachment['url'] ?? '');

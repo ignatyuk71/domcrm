@@ -35,7 +35,9 @@ class PruneInboxMedia extends Command
                 if (!$file->isFile() || $file->getFilename() === '.gitignore') {
                     continue;
                 }
-                if ($file->getMTime() >= $cutoff) {
+                // Старі квитанції збережуться після перенесення у приватний каталог.
+                if (($dir === 'inbox-media' && strtolower($file->getExtension()) === 'pdf')
+                    || $file->getMTime() >= $cutoff) {
                     $kept++;
                     continue;
                 }

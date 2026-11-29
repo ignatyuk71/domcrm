@@ -8,12 +8,11 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
- * Докачує медіа вкладень переписки до себе в public/inbox-media —
- * посилання Meta (lookaside/scontent) тимчасові, і без локальної копії
- * фото/голосові у старих переписках з часом «протухають».
+ * Докачує вкладення переписок із тимчасових посилань Meta.
+ * Квитанції PDF зберігаються у приватному сховищі, інші медіа — у public/inbox-media.
  *
  * Оригінальний url НІКОЛИ не видаляється: local лише додається поруч,
- * фронт віддає local, якщо він є, інакше — віддалений url.
+ * джерело зберігається для відновлення й повторних спроб.
  */
 class InboxMediaStore
 {
@@ -141,13 +140,20 @@ class InboxMediaStore
 
             $mime = strtolower(trim(explode(';', (string) $r->header('Content-Type'), 2)[0]));
             $ext = self::EXT_BY_MIME[$mime] ?? null;
-            if (in_array($mime, ['', 'application/octet-stream', 'image/jpg', 'image/pjpeg'], true)) {
+            if (str_starts_with($body, '%PDF-')) {
+                // Квитанція з помилковим HTTP-типом теж має лишитися приватною.
+                return app(InboxReceiptStorage::class)->store($body);
+            }
+            if (in_array($mime, ['', 'application/octet-stream', 'application/pdf', 'application/x-pdf', 'image/jpg', 'image/pjpeg'], true)) {
                 // Meta іноді повертає загальний тип або псевдонім JPEG. Перевіряємо байти файла.
                 $detectedMime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($body);
                 $ext = match ($detectedMime) {
                     'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf' => self::EXT_BY_MIME[$detectedMime],
                     default => null,
                 };
+            }
+            if ($ext === 'pdf') {
+                return app(InboxReceiptStorage::class)->store($body);
             }
             if (!$ext) {
                 return ['dead' => true];
