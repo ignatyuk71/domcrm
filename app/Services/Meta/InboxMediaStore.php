@@ -134,11 +134,22 @@ class InboxMediaStore
                 return null;
             }
 
-            $mime = trim(explode(';', (string) $r->header('Content-Type'))[0]);
-            $ext = self::EXT_BY_MIME[$mime] ?? null;
             $body = $r->body();
+            if ($body === '' || strlen($body) > self::MAX_BYTES) {
+                return ['dead' => true];
+            }
 
-            if (!$ext || $body === '' || strlen($body) > self::MAX_BYTES) {
+            $mime = strtolower(trim(explode(';', (string) $r->header('Content-Type'), 2)[0]));
+            $ext = self::EXT_BY_MIME[$mime] ?? null;
+            if (in_array($mime, ['', 'application/octet-stream', 'image/jpg', 'image/pjpeg'], true)) {
+                // Meta іноді повертає загальний тип або псевдонім JPEG. Перевіряємо байти файла.
+                $detectedMime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($body);
+                $ext = match ($detectedMime) {
+                    'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf' => self::EXT_BY_MIME[$detectedMime],
+                    default => null,
+                };
+            }
+            if (!$ext) {
                 return ['dead' => true];
             }
 

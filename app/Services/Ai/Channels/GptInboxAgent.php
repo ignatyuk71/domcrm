@@ -40,19 +40,31 @@ class GptInboxAgent
         if (! $reply) {
             $hasBatch = $this->history->hasPendingBatch($conversation);
             $hasCommentContext = $this->history->hasCommentContext($conversation);
-            $voice = ! $hasCommentContext && ! $hasBatch && trim((string) $last->text) === '' && collect($last->attachments ?? [])->contains(fn ($a) => ($a['type'] ?? '') === 'audio');
+            $attachments = collect($last->attachments ?? []);
+            $voice = ! $hasCommentContext && ! $hasBatch && trim((string) $last->text) === ''
+                && $attachments->isNotEmpty() && $attachments->every(fn ($a) => ($a['type'] ?? '') === 'audio');
             if ($voice) {
                 $result = ['text' => OrderTexts::all()['voice_reject'], 'photos' => [], 'checkout_messages' => [], 'checkout' => $checkoutData];
             } elseif (! $hasCommentContext && ! $hasBatch && ($opening = ConversationOpening::reply($conversation, $last)) !== null) {
                 $result = ['text' => $opening, 'photos' => [], 'checkout_messages' => [], 'checkout' => $checkoutData];
             } else {
-                $input = $this->history->build($conversation);
+                $paymentRequest = $checkoutData['payment_request'] ?? [];
+                $receiptAfterId = in_array($checkoutData['payment'] ?? null, ['full', 'deposit'], true) && ($paymentRequest['sent'] ?? true) === true
+                    ? filter_var($paymentRequest['turn_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) : false;
+                $input = $this->history->build($conversation, $receiptAfterId ?: null);
                 if (! $input) return ['status' => 'skipped_empty_history'];
                 $recentIds = $conversation->messages()->where('direction', 'out')->latest('id')->limit(10)->pluck('attachments')
                     ->filter()->flatten(1)->pluck('ai_photo_id')->filter()->map(fn ($id) => (int) $id)->all();
                 $result = $this->assistant->reply($settings->gpt_api_key, $settings->gpt_model, $input,
                     $checkoutData, $conversation->meta_connection_id, $recentIds,
-                    ['turn_id' => $messageId, 'handoff_requested' => $this->history->hasPendingHandoffRequest($conversation), 'foot_length_cm' => ConversationOpening::footLength($conversation, $last), 'consultation_request' => ConversationOpening::isAdvice($last), 'has_image' => $this->history->hasCurrentImage()]);
+                    [
+                        'turn_id' => $messageId,
+                        'handoff_requested' => $this->history->hasPendingHandoffRequest($conversation),
+                        'foot_length_cm' => ConversationOpening::footLength($conversation, $last),
+                        'consultation_request' => ConversationOpening::isAdvice($last),
+                        'has_image' => $this->history->hasCurrentImage(),
+                        'receipt_message_id' => $this->history->receiptMessageId(),
+                    ]);
             }
             app(DispatchContext::class)->assertCurrent();
             unset($result['output']);

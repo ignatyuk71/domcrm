@@ -9,6 +9,7 @@ use App\Models\InboxMessage;
 use App\Models\MetaConnection;
 use App\Services\Meta\InboxMediaStore;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -66,6 +67,53 @@ class InboxMediaStoreTest extends TestCase
         $this->assertStringStartsWith('inbox-media/', $att['local']);
         $this->assertStringEndsWith('.jpg', $att['local']);
         $this->assertFileExists(public_path($att['local']));
+    }
+
+    public function test_generic_file_with_jpeg_bytes_is_saved_for_each_supported_header(): void
+    {
+        $jpeg = UploadedFile::fake()->image('photo.jpg', 2, 2)->get();
+        $responses = [];
+        $attachments = [];
+        foreach ([[], ['Content-Type' => 'application/octet-stream'], ['Content-Type' => 'image/jpg'], ['Content-Type' => 'image/pjpeg']] as $index => $headers) {
+            $url = 'https://cdn.example/file-'.$index;
+            $responses[$url] = Http::response($jpeg, 200, $headers);
+            $attachments[] = ['type' => 'file', 'url' => $url];
+        }
+        Http::fake($responses);
+
+        $msg = $this->makeMessage($attachments);
+        (new PersistInboxAttachments($msg->id))->handle(new InboxMediaStore());
+        $this->rememberLocal($msg);
+
+        foreach ($msg->fresh()->attachments as $index => $attachment) {
+            $this->assertSame('file', $attachment['type']);
+            $this->assertSame($attachments[$index]['url'], $attachment['url']);
+            $this->assertStringEndsWith('.jpg', $attachment['local']);
+            $this->assertSame($jpeg, file_get_contents(public_path($attachment['local'])));
+        }
+    }
+
+    public function test_generic_header_accepts_pdf_bytes_and_rejects_html_bytes(): void
+    {
+        $pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF";
+        $headers = ['Content-Type' => 'application/octet-stream'];
+        Http::fake([
+            'https://cdn.example/receipt' => Http::response($pdf, 200, $headers),
+            'https://cdn.example/unsafe' => Http::response('<!doctype html><html><body>Сторінка</body></html>', 200, $headers),
+        ]);
+
+        $msg = $this->makeMessage([
+            ['type' => 'file', 'url' => 'https://cdn.example/receipt'],
+            ['type' => 'file', 'url' => 'https://cdn.example/unsafe'],
+        ]);
+        (new PersistInboxAttachments($msg->id))->handle(new InboxMediaStore());
+        $this->rememberLocal($msg);
+
+        [$receipt, $unsafe] = $msg->fresh()->attachments;
+        $this->assertStringEndsWith('.pdf', $receipt['local']);
+        $this->assertSame($pdf, file_get_contents(public_path($receipt['local'])));
+        $this->assertArrayNotHasKey('local', $unsafe);
+        $this->assertTrue($unsafe['dead']);
     }
 
     public function test_dead_link_marked_dead_and_not_retried(): void

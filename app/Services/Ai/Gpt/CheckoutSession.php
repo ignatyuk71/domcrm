@@ -175,13 +175,14 @@ final class CheckoutSession
             if (($request['sent'] ?? true) !== true) {
                 throw new \DomainException('Реквізити надіслано не повністю. Продовж надсилання через send_payment_details й отримай квитанцію.');
             }
+            $requestTurnId = $request['turn_id'] ?? null;
             $savedReceipt = $this->data['receipt'] ?? null;
             $resumeCompletion = ! empty($this->data['completion_pending'])
                 && ($savedReceipt['status'] ?? null) === 'provided_unverified'
-                && isset($savedReceipt['turn_id']) && $savedReceipt['turn_id'] !== $request['turn_id'];
+                && isset($savedReceipt['turn_id']) && $savedReceipt['turn_id'] !== $requestTurnId;
             if (! $resumeCompletion) {
-                if (empty($this->receipt['has_image']) || ! isset($this->receipt['turn_id']) || $request['turn_id'] === $this->receipt['turn_id']) {
-                    throw new \DomainException('Очікуй фото квитанції в новому повідомленні після надсилання реквізитів. Текстове «оплатив» не замінює квитанцію.');
+                if (! $this->hasReceiptAfter($requestTurnId)) {
+                    throw new \DomainException('Очікуй PDF або зображення квитанції в новому повідомленні після надсилання реквізитів. Текстове «оплатив» не замінює квитанцію.');
                 }
                 $this->data['receipt'] = ['turn_id' => $this->receipt['turn_id'], 'status' => 'provided_unverified'];
             }
@@ -192,6 +193,21 @@ final class CheckoutSession
         $this->completed = true;
 
         return ['готово' => 'Заявку зібрано й показано власнику. Система додасть фінальний текст магазину.', 'order' => $this->data];
+    }
+
+    private function hasReceiptAfter(mixed $requestTurnId): bool
+    {
+        $turnId = $this->receipt['turn_id'] ?? null;
+        if (! array_key_exists('receipt_message_id', $this->receipt)) {
+            return ! empty($this->receipt['has_image']) && $turnId !== null && $requestTurnId !== $turnId;
+        }
+
+        $receiptMessageId = $this->receipt['receipt_message_id'];
+        $paymentMessageId = filter_var($requestTurnId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $currentMessageId = filter_var($turnId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        return is_int($receiptMessageId) && $paymentMessageId !== false && $currentMessageId !== false
+            && $receiptMessageId > $paymentMessageId && $receiptMessageId <= $currentMessageId;
     }
 
     /** Повторна перевірка після останнього API-виклику, перед збереженням результату. */
