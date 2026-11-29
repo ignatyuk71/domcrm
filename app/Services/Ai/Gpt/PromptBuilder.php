@@ -19,7 +19,7 @@ class PromptBuilder
      * Узгоджені інструкції GPT та повний актуальний каталог.
      * Винесено окремо, щоб тести й дрон-прогони били 1:1 у бойовий промпт.
      */
-    public function buildSystemPrompt(?int $connectionId = null): array
+    public function buildSystemPrompt(?int $connectionId = null, bool $withFullCatalog = true): array
     {
         $connectionId ??= $this->defaultConnectionId();
         $store = $connectionId ? AiSetting::query()->where('meta_connection_id', $connectionId)->first() : null;
@@ -28,6 +28,10 @@ class PromptBuilder
         $texts = OrderTexts::all();
 
         $rules = ConsultantPrompt::instructions($pageName, $storePrompt, $texts);
+
+        if (! $withFullCatalog) {
+            return [['type' => 'text', 'text' => $rules . "\n\n" . self::SEARCH_RULES]];
+        }
 
         return [
             // Правила та живий каталог залишаються окремими блоками GPT.
@@ -38,6 +42,10 @@ class PromptBuilder
             ],
         ];
     }
+
+    private const SEARCH_RULES = <<<'RULES'
+КАТАЛОГ ЗА ЗАПИТОМ. Картки у контексті — результати попереднього пошуку, дані про товар і підказки з чату. Ця вибірка показує лише частину каталогу. Використай точний артикул, назву й останній явний вибір клієнта. Коли потрібної моделі, відтінку чи розміру у вибірці бракує, обов'язково виклич search_catalog перед тим, як повідомити про відсутність або попросити уточнити модель. Передай явні вимоги клієнта й перевір синоніми у формулюванні. Точний товар без залишку є знайденим товаром. Якщо потрібна наявність певного розміру або клієнт назвав артикул варіанта, звір розмір, SKU і залишок через get_product. Коли схожі моделі не можна розрізнити, постав одне коротке уточнення і не підміняй визначену модель іншою. Фото та заміри використовуй лише з картки вибраного товару або його відповідної лінійки. На загальні питання про доставку й оплату пошук товару не потрібний.
+RULES;
 
     /** За кількох магазинів джерело інструкції обирає власник. */
     private function defaultConnectionId(): ?int
@@ -51,10 +59,11 @@ class PromptBuilder
     }
 
     /** Описи інструментів магазину; формат Responses API адаптує CatalogProtocol. */
-    public function toolDefinitions(): array
+    public function toolDefinitions(bool $searchEnabled = false): array
     {
         return [
             ...CheckoutProtocol::tools(),
+            ...($searchEnabled ? [$this->searchTool()] : []),
             [
                 'name' => 'get_product',
                 'description' => 'Повна картка товару за його id: усі розміри з реальними залишками, ціна та ОПИС з деталями (матеріал, хутро, підошва, стельки в см, догляд/прання, маломірність). Викликай для питань про характеристики конкретної моделі.',
@@ -90,6 +99,25 @@ class PromptBuilder
                     ],
                     'required' => ['photo_ids'],
                 ],
+            ],
+        ];
+    }
+
+    private function searchTool(): array
+    {
+        return [
+            'name' => 'search_catalog',
+            'description' => 'Знайти актуальні товари за артикулом, назвою або лінійкою. Фільтри додавай тільки за чіткими словами покупця. Для короткого уточнення використовуй відому назву або контекст чату. Розмір — точне маркування, наприклад 40/41; довжина стопи в см є іншою ознакою.',
+            'input_schema' => [
+                'type' => 'object',
+                'properties' => [
+                    'query' => ['type' => 'string', 'description' => 'Артикул, назва або опис товару. Може бути порожнім, якщо є явні фільтри.'],
+                    'category' => ['type' => 'string', 'description' => 'Категорія або лінійка, яку явно назвав покупець.'],
+                    'color' => ['type' => 'string', 'description' => 'Явно названий колір.'],
+                    'size' => ['type' => 'string', 'description' => 'Явно названий розмір, без довжини у сантиметрах.'],
+                    'max_price' => ['type' => 'number', 'description' => 'Явний верхній бюджет у гривнях.'],
+                ],
+                'required' => ['query'],
             ],
         ];
     }

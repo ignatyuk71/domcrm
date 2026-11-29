@@ -24,7 +24,10 @@ final class CheckoutPricing
             $merged[$key] ??= ['product_id' => (int) $item['product_id'], 'size' => $item['size'], 'qty' => 0];
             $merged[$key]['qty'] += (int) $item['qty'];
         }
-        $products = Product::query()->where('is_active', true)->whereIn('id', array_column($merged, 'product_id'))
+        $selection = config('services.openai.catalog_search')
+            ? app(CatalogBuilder::class)->eligibleProducts()
+            : Product::query()->where('is_active', true);
+        $products = $selection->whereIntegerInRaw('products.id', array_column($merged, 'product_id'))
             ->with(['variants:id,product_id,size,stock_qty,is_active', 'color:id,name'])
             ->get(['id', 'title', 'color_id', 'sale_price', 'currency', 'stock_qty'])->keyBy('id');
         $result = [];

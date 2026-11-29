@@ -29,6 +29,10 @@ return [
         ],
     ],
 
+    'openai' => [
+        'catalog_search' => env('GPT_CATALOG_SEARCH', false),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Checkbox PRRO API Settings

@@ -7,17 +7,17 @@ class CatalogProtocol
 {
     public function __construct(private PromptBuilder $prompt) {}
 
-    public function instructions(?int $connectionId = null): string
+    public function instructions(?int $connectionId = null, bool $withFullCatalog = true): string
     {
-        return implode("\n\n", array_column($this->prompt->buildSystemPrompt($connectionId), 'text'));
+        return implode("\n\n", array_column($this->prompt->buildSystemPrompt($connectionId, $withFullCatalog), 'text'));
     }
 
-    public function tools(): array
+    public function tools(bool $searchEnabled = false): array
     {
         return array_map(fn ($tool) => [
             'type' => 'function', 'name' => $tool['name'], 'description' => $tool['description'],
             'strict' => true, 'parameters' => $this->strictSchema($tool['input_schema']),
-        ], $this->prompt->toolDefinitions());
+        ], $this->prompt->toolDefinitions($searchEnabled));
     }
 
     /** У strict-схемі необов’язкові поля позначаються через null. */

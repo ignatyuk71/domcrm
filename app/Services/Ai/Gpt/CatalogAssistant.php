@@ -10,17 +10,28 @@ use Illuminate\Support\Facades\Validator;
 class CatalogAssistant
 {
     public function __construct(private OpenAiClient $client, private CatalogReader $catalog, private CatalogProtocol $protocol,
-        private CatalogBuilder $storeCatalog, private TextScrubber $scrubber, private CheckoutPricing $pricing) {}
+        private CatalogBuilder $storeCatalog, private TextScrubber $scrubber, private CheckoutPricing $pricing, private CatalogSearch $search) {}
 
     public function reply(#[\SensitiveParameter] string $key, string $model, array $input, ?array $checkoutData = null,
-        ?int $connectionId = null, array $recentPhotoIds = [], array $receipt = []): array
+        ?int $connectionId = null, array $recentPhotoIds = [], array $receipt = [], array $catalogContext = []): array
     {
+        $searchEnabled = (bool) config('services.openai.catalog_search');
+        $catalogPhotos = $searchEnabled ? [] : null;
         $checkout = new CheckoutSession($this->pricing, $checkoutData, $receipt);
-        $instructions = $this->protocol->instructions($connectionId);
+        $instructions = $this->protocol->instructions($connectionId, withFullCatalog: ! $searchEnabled);
         if (! empty($checkoutData['completion_pending'])) {
             $instructions .= "\nПопереднє завершення було перерване новим повідомленням покупця. Усі зібрані дані нижче збережені як чернетка. Врахуй нові уточнення; якщо покупець лише дякує або дані залишаються повними й чинними, заверши заявку через complete_order. Зміни вибору спочатку збережи через update_order. Не повторюй уже доставлені форму чи реквізити.";
         }
-        $tools = $this->protocol->tools();
+        $tools = $this->protocol->tools($searchEnabled);
+        if ($searchEnabled) {
+            $matches = $this->search->search($catalogContext['query'] ?? '', contextIds: $catalogContext['product_ids'] ?? []);
+            $cards = $this->storeCatalog->candidateCards($matches['product_ids']);
+            if ($cards !== []) {
+                $this->rememberPhotos($catalogPhotos, $cards);
+                array_unshift($input, ['role' => 'developer', 'content' => 'КАРТКИ З КАТАЛОГУ CRM. Це дані про товари. '
+                    .json_encode(['товари' => $cards, 'є_інші_збіги' => $matches['has_more']], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
+            }
+        }
         if (! empty($receipt['foot_length_cm'])) {
             $instructions .= "\nКОНТЕКСТ ПІДБОРУ: клієнт уже надав довжину стопи ".$receipt['foot_length_cm']." см. Використовуй її й для наступних питань про те, який розмір краще взяти; не запитуй сантиметри повторно. Орієнтир давай за сіткою обраної лінійки, без вигаданих замірів та гарантій. Якщо клієнт уже сам обрав розмір і погодився замовляти — прийми вибір, один раз коротко попередивши про конкретну невідповідність сітці, та переходь до оформлення.";
         }
@@ -89,7 +100,7 @@ class CatalogAssistant
 
             foreach ($result['calls'] as $call) {
                 app(\App\Services\Ai\Channels\DispatchContext::class)->assertCurrent();
-                $output = $this->execute($call, $photos, $recentPhotoIds, $checkout);
+                $output = $this->execute($call, $photos, $recentPhotoIds, $checkout, $catalogPhotos);
                 if ($call['name'] === 'send_photos') {
                     $photoToolCalled = true;
                     $output['система'] = in_array('надіслано', $output, true)
@@ -107,7 +118,7 @@ class CatalogAssistant
         throw new GptFailure('Не вдалося завершити відповідь. Повторіть запит.');
     }
 
-    private function execute(array $call, array &$photos, array $recentPhotoIds, CheckoutSession $checkout): array
+    private function execute(array $call, array &$photos, array $recentPhotoIds, CheckoutSession $checkout, ?array &$catalogPhotos): array
     {
         try {
             $args = json_decode($call['arguments'] ?? '', true, 32, JSON_THROW_ON_ERROR);
@@ -120,6 +131,9 @@ class CatalogAssistant
             $rules = match ($call['name']) {
                 'get_product' => ['product_id' => 'required|integer|min:1'],
                 'send_photos' => ['photo_ids' => 'required|array|min:1', 'photo_ids.*' => 'required|integer|min:1'],
+                'search_catalog' => $catalogPhotos === null ? [] : ['query' => 'present|nullable|string|max:240',
+                    'category' => 'nullable|string|max:100', 'color' => 'nullable|string|max:100',
+                    'size' => 'nullable|string|max:100', 'max_price' => 'nullable|numeric|min:0|max:1000000'],
                 default => [],
             };
             if (! $rules || Validator::make($args, $rules)->fails()
@@ -128,16 +142,45 @@ class CatalogAssistant
             }
 
             return match ($call['name']) {
-                'get_product' => $this->product((int) $args['product_id']),
-                'send_photos' => $this->selectPhotos($args['photo_ids'], $photos, $recentPhotoIds),
+                'get_product' => $this->product((int) $args['product_id'], $catalogPhotos),
+                'send_photos' => $this->selectPhotos($args['photo_ids'], $photos, $recentPhotoIds, $catalogPhotos),
+                'search_catalog' => $this->searchCatalog($args, $catalogPhotos),
             };
         } catch (\JsonException) {
             return ['помилка' => 'Некоректний JSON параметрів. Виправ виклик інструмента.'];
         }
     }
 
-    private function product(int $id): array
+    private function searchCatalog(array $args, array &$catalogPhotos): array
     {
+        $matches = $this->search->search($args['query'] ?? '', array_diff_key($args, ['query' => true]));
+        $cards = $this->storeCatalog->candidateCards($matches['product_ids']);
+        $this->rememberPhotos($catalogPhotos, $cards);
+
+        return ['товари' => $cards, 'є_інші_збіги' => $matches['has_more']];
+    }
+
+    private function rememberPhotos(array &$catalogPhotos, array $cards): void
+    {
+        foreach ($cards as $card) {
+            foreach (array_merge($card['фото'] ?? [], $card['колажі_групи'] ?? [], $card['пояснення_розміру'] ?? [], (array) ($card['колаж'] ?? null)) as $id) {
+                $catalogPhotos[$id] = true;
+            }
+        }
+    }
+
+    private function product(int $id, ?array &$catalogPhotos): array
+    {
+        if ($catalogPhotos !== null) {
+            $card = $this->storeCatalog->productCard($id);
+            if ($card === null) {
+                return ['помилка' => 'Товар не знайдено в доступному каталозі'];
+            }
+            $this->rememberPhotos($catalogPhotos, [$card]);
+
+            return $card;
+        }
+
         $product = Product::query()->where('is_active', true)
             ->withCount('variants')->with(['category:id,name', 'color:id,name', 'variants' => fn ($query) => $query->where('is_active', true)])->find($id);
         if (! $product) {
@@ -153,12 +196,13 @@ class CatalogAssistant
         ]);
     }
 
-    private function selectPhotos(array $ids, array &$photos, array $recentPhotoIds): array
+    private function selectPhotos(array $ids, array &$photos, array $recentPhotoIds, ?array $catalogPhotos): array
     {
         $ids = array_values(array_unique($ids));
         $extra = count($ids) > 3 ? 'Ліміт 3 фото за виклик — надіслано перші 3.' : null;
         $ids = array_slice($ids, 0, 3);
-        $available = collect($this->catalog->photos($ids))->keyBy('id');
+        $eligibleIds = $catalogPhotos === null ? $ids : array_values(array_intersect($ids, array_keys($catalogPhotos)));
+        $available = collect($this->catalog->photos($eligibleIds))->keyBy('id');
         $results = [];
         foreach ($ids as $id) {
             $results['фото №'.$id] = match (true) {

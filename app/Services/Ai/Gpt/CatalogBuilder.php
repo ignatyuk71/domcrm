@@ -2,10 +2,10 @@
 
 namespace App\Services\Ai\Gpt;
 
-use App\Models\AiPhoto;
 use App\Models\AiPhotoGroup;
 use App\Models\AiSetting;
 use App\Models\Product;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Побудова каталогу-вітрини для системного промпта та безпечних карток товару.
@@ -20,6 +20,70 @@ class CatalogBuilder
     private function scrub(?string $text): ?string
     {
         return $this->scrubber->scrub($text);
+    }
+
+    public function eligibleProducts(): Builder
+    {
+        return Product::query()->where('products.is_active', true)
+            ->when($this->showcaseOnly(), fn (Builder $query) => $query->whereExists(fn ($membership) => $membership
+                ->selectRaw('1')->from('ai_photo_group_product as catalog_membership')
+                ->whereColumn('catalog_membership.product_id', 'products.id')));
+    }
+
+    private function showcaseOnly(): bool
+    {
+        return AiSetting::query()->whereNull('ai_settings.meta_connection_id')->value('ai_settings.catalog_mode') === 'showcase';
+    }
+
+    /** Стислі картки в порядку пошуку. */
+    public function candidateCards(array $productIds): array
+    {
+        return $this->cards($productIds);
+    }
+
+    /** Повна картка для точного запиту про товар, розмір чи залишок. */
+    public function productCard(int $productId): ?array
+    {
+        return $this->cards([$productId], includeDetails: true)[0] ?? null;
+    }
+
+    private function cards(array $productIds, bool $includeDetails = false): array
+    {
+        $productIds = array_unique(array_filter($productIds, fn ($id) => is_int($id) && $id > 0));
+        if ($productIds === []) return [];
+
+        $columns = ['products.id', 'products.title', 'products.category_id', 'products.color_id', 'products.sku',
+            'products.sale_price', 'products.currency', 'products.stock_qty'];
+        $variantColumns = ['id', 'product_id', 'size', 'stock_qty', 'is_active'];
+        if ($includeDetails) {
+            $columns[] = 'products.description';
+            $variantColumns[] = 'sku';
+        }
+
+        $products = $this->eligibleProducts()->whereIn('products.id', $productIds)->select($columns)->withCount('variants')
+            ->with(['category:id,name', 'color:id,name', 'variants' => fn ($query) => $query->where('product_variants.is_active', true)
+                ->select($variantColumns)->orderBy('product_variants.id')])->get()->keyBy('id');
+        $photoInfo = $this->photoInfoFor($products->keys()->all(), exactCollage: true);
+        $cards = [];
+
+        foreach ($productIds as $productId) {
+            $product = $products->get($productId);
+            if ($product === null) continue;
+
+            $card = $this->productSummary($product, $photoInfo);
+            if ($product->currency !== null && $product->currency !== 'UAH') $card['ціна'] = 'ціну уточнюйте';
+            $card['лінійки'] = $photoInfo[$productId]['лінійки'] ?? [];
+            if ($includeDetails) {
+                $card['опис'] = $this->scrub($product->description ?: null);
+                $card['розміри'] = $product->variants->map(fn ($variant) => [
+                    'розмір' => $variant->size, 'sku' => $variant->sku, 'залишок' => (int) $variant->stock_qty,
+                    'наявність' => $variant->stock_qty > 0 ? 'є' : 'немає',
+                ])->values()->all();
+            }
+            $cards[] = $card;
+        }
+
+        return $cards;
     }
 
     /**
@@ -71,7 +135,7 @@ class CatalogBuilder
         $sections = [];
         $used = [];
 
-        $groups = AiPhotoGroup::with(['products:products.id', 'photos.products:products.id'])
+        $groups = AiPhotoGroup::with('products:products.id')
             ->orderBy('sort_order')
             ->orderBy('id')
             ->get();
@@ -100,8 +164,7 @@ class CatalogBuilder
         }
 
         // Жорсткий режим «лише вітрина»: що не розкладено по лініях — того для ШІ не існує.
-        $showcaseOnly = AiSetting::query()->whereNull('meta_connection_id')->value('catalog_mode') === 'showcase';
-        if (!$showcaseOnly) {
+        if (!$this->showcaseOnly()) {
             $rest = $products->keys()->reject(fn ($id) => isset($used[$id]))->values();
             if ($rest->isNotEmpty()) {
                 $sections[] = "═ ІНШІ ТОВАРИ (поза лініями, без опису від магазину) ═\n"
@@ -148,29 +211,47 @@ class CatalogBuilder
      * Мапа товар → його фото з галереї ШІ: «фото» (де він один),
      * «колаж» (перше спільне фото групи), «група» (назва лінійки).
      */
-    public function photoInfoFor(array $productIds): array
+    public function photoInfoFor(array $productIds, bool $exactCollage = false): array
     {
         if (empty($productIds)) {
             return [];
         }
 
-        $photos = collect($this->reader->photos(AiPhoto::query()->pluck('id')->all()));
         $groups = AiPhotoGroup::query()->whereHas('products', fn ($q) => $q->whereIn('products.id', $productIds))
-            ->with('products:products.id')->orderBy('sort_order')->orderBy('id')->get();
-        $map = [];
+            ->with(['products' => fn ($q) => $q->select('products.id')->whereIn('products.id', $productIds)])
+            ->orderBy('sort_order')->orderBy('id')->get();
+        $photos = collect($this->reader->photosForGroups($groups->modelKeys(), $exactCollage ? $productIds : []))->groupBy('group_id');
+        $memberships = [];
         foreach ($groups as $group) {
-            $groupPhotos = $photos->where('group_id', $group->id)->where('purpose', 'product');
-            $collages = $groupPhotos->where('kind', 'collage');
             foreach ($group->products as $product) {
-                if (! in_array($product->id, $productIds) || isset($map[$product->id])) continue;
-                $own = $groupPhotos->where('kind', 'product')->filter(fn ($p) => in_array($product->id, $p['product_ids'], true));
-                $ownCollage = $collages->first(fn ($p) => in_array($product->id, $p['product_ids'], true));
-                $map[$product->id] = ['група' => $this->scrub($group->name), 'фото' => $own->pluck('id')->all() ?: null,
-                    'колаж' => $ownCollage['id'] ?? ($collages->first()['id'] ?? null),
-                    'колажі_групи' => $collages->pluck('id')->all() ?: null,
-                    'пояснення_розміру' => $photos->where('group_id', $group->id)->where('purpose', 'size_guide')->filter(fn ($p) => in_array($product->id, $p['product_ids'], true))->pluck('id')->all() ?: null];
+                $memberships[$product->id][] = $group;
             }
         }
+
+        $map = [];
+        foreach ($memberships as $productId => $lines) {
+            $primary = $lines[0];
+            $gallery = $exactCollage
+                ? collect($lines)->flatMap(fn (AiPhotoGroup $line) => $photos->get($line->id, []))
+                : $photos->get($primary->id, collect());
+            $tagged = $gallery->filter(fn ($photo) => in_array($productId, $photo['product_ids'], true));
+            $taggedCollages = $tagged->where('kind', 'collage');
+            $collages = $exactCollage ? $taggedCollages : $gallery->where('kind', 'collage');
+
+            $map[$productId] = ['група' => $this->scrub($primary->name),
+                'фото' => $tagged->where('kind', 'product')->pluck('id')->all() ?: null,
+                'колаж' => $taggedCollages->first()['id'] ?? $collages->first()['id'] ?? null,
+                'колажі_групи' => $collages->pluck('id')->all() ?: null,
+                'пояснення_розміру' => $tagged->where('kind', 'size_guide')->pluck('id')->all() ?: null];
+
+            if ($exactCollage) {
+                $map[$productId]['лінійки'] = array_map(fn (AiPhotoGroup $line) => [
+                    'id' => $line->id, 'назва' => $this->scrub($line->name),
+                    'опис' => $this->scrub($line->ai_description ?: null),
+                ], $lines);
+            }
+        }
+
         return $map;
     }
 }

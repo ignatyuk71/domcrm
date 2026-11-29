@@ -2,8 +2,8 @@
 
 namespace App\Services\Ai\Channels;
 
-use App\Models\{AiPhoto, AiRun, GptInboxReply, InboxConversation};
-use App\Services\Ai\Gpt\CommentContextStore;
+use App\Models\{AiPhoto, AiRun, GptInboxReply, InboxConversation, InboxMessage, Product};
+use App\Services\Ai\Gpt\{CatalogReader, CommentContextStore};
 use App\Services\Meta\InboxReceiptStorage;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Support\Collection;
@@ -26,12 +26,15 @@ RULE;
     private array $currentImageMessageIds = [];
     private ?int $receiptMessageId = null;
     private array $receiptDownloads = [];
+    private array $catalogContext = ['query' => '', 'product_ids' => []];
 
     public function build(InboxConversation $conversation, ?int $receiptAfterId = null): array
     {
         $this->currentImageMessageIds = [];
         $this->receiptMessageId = null;
         $this->receiptDownloads = [];
+        $this->catalogContext = ['query' => '', 'product_ids' => []];
+        $catalogSearch = config('services.openai.catalog_search', false);
         $afterId = $this->unansweredAfterId($conversation);
         $query = $conversation->messages()->when($conversation->ai_context_after_id,
             fn ($q, $id) => $q->where('id', '>', $id));
@@ -56,10 +59,16 @@ RULE;
             $incoming = $message->direction === 'in';
             $content = [];
             $text = trim((string) $message->text);
-            if (! $incoming && ($photos = $this->photoNote($message->attachments ?? [])) !== '') $text = trim($text."\n".$photos);
+            if (! $incoming && ($photos = $this->photoNote($message->attachments ?? [], $catalogSearch)) !== '') $text = trim($text."\n".$photos);
             if ($incoming && ($message->context['type'] ?? '') === 'reply') {
-                $quoted = $conversation->messages()->where('external_message_id', $message->context['mid'] ?? '')->first();
-                if ($quoted) $text = '(Відповідь на повідомлення: '.mb_substr((string) $quoted->text, 0, 1000).' '.$this->photoNote($quoted->attachments ?? []).")\n".$text;
+                $quoted = ($catalogSearch ? clone $query : $conversation->messages())
+                    ->where('external_message_id', $message->context['mid'] ?? '')->first();
+                if ($quoted) {
+                    $photos = ! $catalogSearch || $quoted->direction === 'out'
+                        ? $this->photoNote($quoted->attachments ?? [], $catalogSearch)
+                        : '';
+                    $text = '(Відповідь на повідомлення: '.mb_substr((string) $quoted->text, 0, 1000).' '.$photos.")\n".$text;
+                }
             }
             if ($incoming && collect($message->attachments ?? [])->contains(fn ($a) => in_array($a['type'] ?? '', ['video', 'reel'], true))) {
                 $text .= "\n(Клієнт надіслав відео. Перегляд відео недоступний; попроси фото чи уточнення словами.)";
@@ -120,8 +129,149 @@ RULE;
             }
         }
         $this->receiptDownloads = [];
+        if ($catalogSearch) {
+            $this->catalogContext = $this->prepareCatalogContext($conversation, $past, $pending, $source);
+        }
 
         return $input;
+    }
+
+    public function catalogContext(): array
+    {
+        return $this->catalogContext;
+    }
+
+    private function prepareCatalogContext(InboxConversation $conversation, Collection $past, Collection $pending, ?array $source): array
+    {
+        $incoming = $pending->where('direction', 'in')->reverse();
+        if ($incoming->isEmpty()) {
+            return ['query' => '', 'product_ids' => []];
+        }
+
+        // Актуальні уточнення йдуть першими, попередні репліки слугують підказками.
+        $texts = $incoming->take(12)->map(fn (InboxMessage $message) => $this->catalogText($message->text))
+            ->filter(fn (string $text) => $text !== '')->take(8)->values();
+        $reply = $incoming->first(fn (InboxMessage $message) => $this->replyMid($message) !== null);
+        $replyMid = $reply ? $this->replyMid($reply) : null;
+        $quoted = $replyMid === null ? null : $conversation->messages()->where('direction', 'out')
+            ->where('id', '>', (int) $conversation->ai_context_after_id)->where('external_message_id', $replyMid)->first();
+        $quoteIds = $this->galleryProductIds($quoted);
+        $draft = $conversation->ai_checkout_data ?? [];
+        $items = $draft['items'] ?? null;
+        $draftIds = is_array($items) && in_array($draft['status'] ?? 'draft', ['draft', 'needs_human'], true)
+            ? array_column(array_slice($items, 0, 5), 'product_id')
+            : [];
+        $sourceProducts = $source['decision']['product_ids'] ?? null;
+        $sourceIds = is_array($sourceProducts) && ($source['decision']['confidence'] ?? null) === 'clear'
+            ? array_slice($sourceProducts, 0, 5)
+            : [];
+
+        $latest = $texts->first() ?? '';
+        $includePreviousText = $this->isCatalogFollowUp($latest);
+        $recentIds = [];
+        if ($replyMid === null && $texts->count() === 1 && ! $this->hasCurrentImage()
+            && ($includePreviousText || $this->isCatalogColorFollowUp($latest))) {
+            $recent = $past->concat($pending)->reverse()->where('id', '<', $incoming->first()->id)->take(6);
+            $photo = $recent->first(fn (InboxMessage $message) => $message->direction === 'out' && ! empty($message->attachments));
+            $recentIds = $this->galleryProductIds($photo, includeSizeGuide: false);
+            if ($includePreviousText && $draftIds === [] && $sourceIds === [] && $recentIds === []) {
+                $previous = $recent->where('direction', 'in')
+                    ->map(fn (InboxMessage $message) => $this->catalogText($message->text))
+                    ->first(fn (string $text) => $text !== '' && ! $this->isCatalogFollowUp($text) && ! $this->isCatalogColorFollowUp($text));
+                if ($previous !== null) {
+                    $texts->push($previous);
+                }
+            }
+        }
+
+        $productIds = array_unique(array_filter(
+            [...$quoteIds, ...$draftIds, ...$sourceIds, ...$recentIds],
+            fn ($id) => is_int($id) && $id > 0,
+        ));
+        if ($productIds !== []) {
+            $active = Product::query()->whereKey($productIds)->where('is_active', true)->pluck('id')->all();
+            $productIds = array_slice(array_values(array_intersect($productIds, $active)), 0, 12);
+        }
+
+        return ['query' => mb_substr($texts->implode("\n"), 0, 1000), 'product_ids' => $productIds];
+    }
+
+    private function replyMid(InboxMessage $message): ?string
+    {
+        $context = $message->context ?? [];
+        $mid = ($context['type'] ?? '') === 'reply' ? ($context['mid'] ?? null) : ($context['reply_to']['mid'] ?? null);
+
+        return is_string($mid) && $mid !== '' ? $mid : null;
+    }
+
+    private function catalogText(?string $text): string
+    {
+        $text = preg_replace('~(?:https?://|www\.)\S+~iu', '', $text ?? '');
+
+        return mb_substr(trim(preg_replace('/\s+/u', ' ', $text ?? '') ?? ''), 0, 400);
+    }
+
+    /** Попередній вибір доповнює лише коротке продовження без назви чи нового кольору. */
+    private function isCatalogFollowUp(string $text): bool
+    {
+        $text = trim(preg_replace('/[^\p{L}\p{N}\/]+/u', ' ', mb_strtolower($text)) ?? '');
+
+        $pattern = '~^(?:так|ці|це|цей|цю|такий|такі|таку|ті|беру|оформляйте|так беру|ці беру|так ці беру'
+            .'|яка ціна|ціна|скільки коштують|які розміри|які є розміри|підкажіть розмір|є в наявності'
+            .'|(?:розмір )?\d{2}(?:/\d{2})?|(?:а )?(?:ці|такі|цей|ця|ті) є (?:в|у) (?:розмірі )?\d{2}(?:/\d{2})?)$~u';
+
+        return (bool) preg_match($pattern, $text);
+    }
+
+    private function isCatalogColorFollowUp(string $text): bool
+    {
+        return (bool) preg_match('~^а[\s,]+(?:біл|чорн|сір|рожев|беж|коричнев|червон|син|зелен|жовт|фіолетов)\p{L}*(?:\s+є)?[\s?!.]*$~iu', $text);
+    }
+
+    /** Використовуємо лише галерею CRM із вихідного повідомлення цього чату. */
+    private function galleryProductIds(?InboxMessage $message, bool $includeSizeGuide = true): array
+    {
+        if ($message === null || ! in_array($message->sender, ['agent', 'ai'], true)) {
+            return [];
+        }
+
+        $ids = $paths = [];
+        foreach (array_slice($message->attachments ?? [], 0, 3) as $attachment) {
+            if (($attachment['type'] ?? null) !== 'image') {
+                continue;
+            }
+            $id = $attachment['ai_photo_id'] ?? null;
+            if (is_int($id) && $id > 0) {
+                $ids[] = $id;
+                continue;
+            }
+            $path = $this->galleryPath($attachment['url'] ?? null);
+            if ($path !== null) {
+                $paths[] = $path;
+            }
+        }
+        if ($paths !== []) {
+            array_push($ids, ...AiPhoto::query()->whereIn('path', $paths)->pluck('id')->all());
+        }
+        if ($ids === []) {
+            return [];
+        }
+
+        return collect(app(CatalogReader::class)->photos(array_values(array_unique($ids))))
+            ->filter(fn (array $photo) => $includeSizeGuide || $photo['kind'] !== 'size_guide')
+            ->pluck('product_ids')->flatten()->unique()->values()->all();
+    }
+
+    private function galleryPath(mixed $url): ?string
+    {
+        $base = rtrim((string) config('app.url'), '/').'/';
+        if (! is_string($url) || ! str_starts_with($url, $base.'ai-gallery/')) {
+            return null;
+        }
+
+        $path = parse_url(substr($url, strlen($base)), PHP_URL_PATH);
+
+        return is_string($path) ? $path : null;
     }
 
     public function receiptMessageId(): ?int
@@ -140,8 +290,7 @@ RULE;
         $query = $conversation->messages()->where('direction', 'in')->when($conversation->ai_context_after_id,
             fn ($q, $id) => $q->where('id', '>', $id));
         $pending = (clone $query)->where('id', '>', $this->unansweredAfterId($conversation))->latest('id')->get();
-        $trigger = $pending->first(fn ($message) => (($message->context['type'] ?? '') === 'reply' && ! empty($message->context['mid']))
-            || ! empty($message->context['reply_to']['mid'])) ?? $pending->first();
+        $trigger = $pending->first(fn (InboxMessage $message) => $this->replyMid($message) !== null) ?? $pending->first();
 
         return app(CommentContextStore::class)->source($conversation, $trigger);
     }
@@ -245,15 +394,16 @@ RULE;
         return max((int) $conversation->ai_context_after_id, (int) $handled, (int) $sent, (int) $manual);
     }
 
-    private function photoNote(array $attachments): string
+    private function photoNote(array $attachments, bool $requireSameOrigin = false): string
     {
         $labels = [];
         foreach ($attachments as $attachment) {
             if (($attachment['type'] ?? '') !== 'image') continue;
             $photo = ! empty($attachment['ai_photo_id']) ? AiPhoto::find($attachment['ai_photo_id']) : null;
             if (! $photo && ! empty($attachment['url'])) {
-                $path = ltrim((string) parse_url($attachment['url'], PHP_URL_PATH), '/');
-                if (str_starts_with($path, 'ai-gallery/')) $photo = AiPhoto::where('path', $path)->first();
+                $path = $requireSameOrigin ? $this->galleryPath($attachment['url'])
+                    : ltrim((string) parse_url($attachment['url'], PHP_URL_PATH), '/');
+                if ($path !== null && str_starts_with($path, 'ai-gallery/')) $photo = AiPhoto::where('path', $path)->first();
             }
             if (! $photo) continue;
             $products = $photo->products()->where('is_active', true)->get(['products.id', 'title']);

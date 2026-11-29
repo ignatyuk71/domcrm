@@ -56,6 +56,7 @@ class GptInboxAgent
                 if (! $input) return ['status' => 'skipped_empty_history'];
                 $recentIds = $conversation->messages()->where('direction', 'out')->latest('id')->limit(10)->pluck('attachments')
                     ->filter()->flatten(1)->pluck('ai_photo_id')->filter()->map(fn ($id) => (int) $id)->all();
+                $catalogContext = config('services.openai.catalog_search', false) ? [$this->history->catalogContext()] : [];
                 $result = $this->assistant->reply($settings->gpt_api_key, $settings->gpt_model, $input,
                     $checkoutData, $conversation->meta_connection_id, $recentIds,
                     [
@@ -65,7 +66,7 @@ class GptInboxAgent
                         'consultation_request' => ConversationOpening::isAdvice($last),
                         'has_image' => $this->history->hasCurrentImage(),
                         'receipt_message_id' => $this->history->receiptMessageId(),
-                    ]);
+                    ], ...$catalogContext);
             }
             app(DispatchContext::class)->assertCurrent();
             unset($result['output']);
