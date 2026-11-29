@@ -128,6 +128,8 @@
         .ib-spin { animation: ibspin 1s linear infinite; }
         @keyframes ibspin { to { transform: rotate(360deg); } }
         .ib-msgs { flex: 1; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 2px; background: #fff; }
+        .ib-message-items, .ib-message { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
+        .ib-history-latest { position: absolute; top: -42px; right: 16px; z-index: 2; }
         .ib-row { display: flex; margin-bottom: 1px; }
         .ib-row.out { justify-content: flex-end; }
         .ib-bub { max-width: 64%; padding: 8px 12px; font-size: .94rem; line-height: 1.38; white-space: pre-wrap; word-break: break-word; }
@@ -351,8 +353,12 @@
             <div id="thread" class="d-none ib-col h-100">
                 <div id="thread-header" class="ib-thead"></div>
                 <div id="thread-source" class="ib-source-pinned d-none"></div>
-                <div id="thread-messages" class="ib-msgs"></div>
+                <div id="thread-messages" class="ib-msgs" tabindex="0" aria-label="Історія повідомлень">
+                    <button id="thread-load-older" type="button" class="btn btn-sm btn-outline-secondary align-self-center flex-shrink-0 mb-2 d-none">Завантажити старіші</button>
+                    <div id="thread-message-items" class="ib-message-items"></div>
+                </div>
                 <div class="ib-composer">
+                    <button id="thread-latest" type="button" class="ib-history-latest btn btn-sm btn-light border shadow-sm d-none">До останніх повідомлень</button>
                     <div id="emoji-pop" class="ib-pop d-none"><div class="ib-emoji-grid"></div></div>
                     <div id="tpl-pop" class="ib-pop d-none"><div class="ib-tpl"><div class="text-muted small p-2">Завантаження…</div></div></div>
                     <div id="attach-preview" class="ib-attach-preview d-none"></div>
@@ -361,7 +367,7 @@
                         <textarea id="reply-input" rows="1" placeholder="Відповідь у Messenger…"></textarea>
                         <div class="ib-box-tools">
                             <button type="button" class="ib-tool" title="Галерея зображень" onclick="openGalleryModal()"><i class="bi bi-bag"></i></button>
-                            <button type="button" class="ib-tool" title="Фото / файл" onclick="document.getElementById('file-input').click()"><i class="bi bi-paperclip"></i></button>
+                            <button type="button" class="ib-tool" title="Фото / файл" onclick="chooseReplyFiles()"><i class="bi bi-paperclip"></i></button>
                             <button type="button" class="ib-tool" title="Швидкі відповіді" onclick="toggleTpl()"><i class="bi bi-chat"></i></button>
                             <button type="button" class="ib-tool" title="Емодзі" onclick="toggleEmoji()"><i class="bi bi-emoji-smile"></i></button>
                             <button type="button" class="ib-tool" id="like-btn" title="Надіслати 👍" onclick="sendLike()"><i class="bi bi-hand-thumbs-up-fill"></i></button>
@@ -369,7 +375,6 @@
                         </div>
                         <input type="file" id="file-input" class="d-none" accept="image/*,application/pdf,.doc,.docx" multiple onchange="stageFile(this)">
                     </form>
-                    <div id="reply-error" class="text-danger small mt-2 d-none px-2"></div>
                 </div>
             </div>
         </div>
@@ -389,6 +394,30 @@
         }
         const CSRF = document.querySelector('meta[name="csrf-token"]').content;
         let activeId = null, allConvs = [], filter = 'all', search = '', tplItems = [], tplLoaded = false;
+        let conversationLoad = null;
+        let threadHistory = null;
+
+        function chatNotify(type, message, context) {
+            window.dispatchEvent(new CustomEvent('inbox-notification', { detail: { type, context, title: 'Чат', messages: [message] } }));
+        }
+
+        function switchingConversation() {
+            return conversationLoad !== null && conversationLoad.id !== activeId;
+        }
+
+        function isOpenConversation(id) {
+            return id !== null && id === activeId && !switchingConversation();
+        }
+
+        function updateConversationLoading() {
+            const switching = switchingConversation();
+            for (const id of ['thread', 'info']) {
+                const region = document.getElementById(id);
+                region.inert = switching;
+                region.setAttribute('aria-busy', String(switching));
+            }
+            updateComposer();
+        }
 
         const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
         const chLabel = (ch) => ch === 'instagram' ? 'Instagram' : 'Messenger';
@@ -500,22 +529,33 @@
         }
 
         async function refreshConversation(btn) {
-            if (!activeId) return;
+            const id = activeId;
+            if (!isOpenConversation(id) || btn.disabled) return;
             const ic = btn.querySelector('i');
             btn.disabled = true; ic.classList.add('ib-spin');
             try {
-                await fetch(`/api/inbox/conversations/${activeId}/refresh`, { method: 'POST', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' } });
-                await openConversation(activeId);
-                loadConversations();
-            } catch (e) {}
-            btn.disabled = false; ic.classList.remove('ib-spin');
+                const res = await fetch(`/api/inbox/conversations/${id}/refresh`, { method: 'POST', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' } });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.ok) throw new Error(data.error || 'Не вдалося оновити історію. Спробуйте ще раз.');
+                if (isOpenConversation(id)) await openConversation(id);
+                void loadConversations();
+                chatNotify('success', data.imported ? 'Історію доповнено повідомленнями з Meta.' : 'Історія актуальна. Нових повідомлень із Meta немає.', `refresh-${id}`);
+            } catch (e) {
+                chatNotify('error', e.message || 'Не вдалося оновити історію.', `refresh-${id}`);
+            } finally {
+                btn.disabled = false; ic.classList.remove('ib-spin');
+            }
         }
 
         async function clearChat() {
             document.getElementById('th-menu')?.classList.add('d-none');
-            if (!activeId || !confirm('Очистити чат? Всі повідомлення цієї розмови буде видалено з CRM (у Facebook вони залишаться). Кнопка «оновити» зможе підтягнути їх знову.')) return;
-            await fetch(`/api/inbox/conversations/${activeId}/clear`, { method: 'POST', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' } });
-            await openConversation(activeId);
+            const id = activeId;
+            if (!isOpenConversation(id) || !confirm('Очистити чат? Всі повідомлення цієї розмови буде видалено з CRM (у Facebook вони залишаться). Кнопка «оновити» зможе підтягнути їх знову.')) return;
+            await fetch(`/api/inbox/conversations/${id}/clear`, { method: 'POST', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' } });
+            if (isOpenConversation(id)) {
+                threadHistory = null;
+                await openConversation(id);
+            }
             loadConversations();
         }
 
@@ -524,6 +564,7 @@
             if (!activeId || !confirm('Видалити чат повністю? Розмову, контакт і всі повідомлення буде видалено з бази. Якщо клієнт напише знову — чат зʼявиться як новий.')) return;
             await fetch(`/api/inbox/conversations/${activeId}`, { method: 'DELETE', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' } });
             activeId = null;
+            threadHistory = null;
             const t = document.getElementById('thread');
             t.classList.add('d-none'); t.classList.remove('d-flex');
             document.getElementById('thread-empty').classList.remove('d-none');
@@ -533,14 +574,45 @@
         }
 
         async function openConversation(id) {
-            if (id !== activeId && !sendingNow) { staged = []; renderStaged(); }
-            if (id !== activeId) renderPinnedSource(null);
-            activeId = id;
-            if (!chatStatuses.length) await loadChatStatuses();
-            const res = await fetch(`/api/inbox/conversations/${id}/messages`, { headers: { 'Accept': 'application/json' } });
-            const data = await res.json();
-            if (id !== activeId) return;
+            if (!Number.isSafeInteger(id) || id < 1) return;
+            const request = { id };
+            conversationLoad = request;
+            if (switchingConversation()) {
+                closeGalleryModal();
+                closeProductModal();
+                document.getElementById('emoji-pop').classList.add('d-none');
+                document.getElementById('tpl-pop').classList.add('d-none');
+            }
+            updateConversationLoading();
+            try {
+                if (!chatStatuses.length) await loadChatStatuses();
+                if (request !== conversationLoad) return;
+                const data = await fetchMessagePage(id);
+                if (request !== conversationLoad) return;
+
+                activeId = id;
+                const startHistory = threadHistory?.id !== id;
+                if (startHistory) threadHistory = createThreadHistory(data);
+                else {
+                    mergeThreadMessages(threadHistory, data.messages, { knownOnly: true });
+                    threadHistory.mediaChecks = needsMediaRefresh(data.messages) ? MEDIA_RECHECK_LIMIT : 0;
+                }
+                renderConversation(data, startHistory);
+                void acknowledgeVisibleMessages();
+                if (!startHistory && data.pagination?.after > threadHistory.after) void pollThreadMessages();
+            } catch (e) {
+                if (request === conversationLoad) chatNotify('error', e.message || 'Не вдалося відкрити діалог.', `open-${id}`);
+            } finally {
+                if (request === conversationLoad) {
+                    conversationLoad = null;
+                    updateConversationLoading();
+                }
+            }
+        }
+
+        function renderConversation(data, startHistory) {
             const c = data.conversation;
+            const id = c.id;
             document.getElementById('thread-empty').classList.add('d-none');
             const t = document.getElementById('thread');
             t.classList.remove('d-none'); t.classList.add('d-flex');
@@ -576,10 +648,11 @@
             av.innerHTML = '<i class="bi bi-shop"></i>';
             if (c.conn_id) {
                 const img = new Image();
-                img.onload = () => { av.innerHTML = ''; av.appendChild(img); };
+                img.onload = () => { if (activeId === id) av.replaceChildren(img); };
                 img.src = '/inbox/page-avatar/' + c.conn_id;
             }
-            renderMessages(data.messages, { forceBottom: true, lastOutId: c.last_out_id, lastOutRead: c.last_out_read, sourceContext: c.source_context ?? null });
+            renderThreadHistory(threadHistory, c, { forceBottom: startHistory });
+            renderReplyDraft();
             if (panelConvId !== id) { resetOrderPanel(c); panelConvId = id; }
             renderInfo(c);
             loadPanel();
@@ -593,6 +666,9 @@
         let orderItems = [];
         let delivery = { city_ref: '', settlement_ref: '', city_name: '', warehouse_ref: '', warehouse_name: '', payer: 'recipient' };
         let payment = { method: 'cod', prepay_amount: '' };
+        const orderDrafts = new Map();
+        const orderSaves = new Set();
+        let panelLoad = null;
 
         function toggleOrderForm() {
             orderFormOpen = !orderFormOpen;
@@ -600,24 +676,38 @@
         }
 
         function resetOrderPanel(c) {
-            panel = null; custEdit = false; orderFormOpen = false;
+            if (panelConvId !== null) orderDrafts.set(panelConvId, { custDraft, custEdit, orderFormOpen, orderItems, delivery, payment });
+            panel = null;
+            const saved = orderDrafts.get(c.id);
+            if (saved) {
+                ({ custDraft, custEdit, orderFormOpen, orderItems, delivery, payment } = saved);
+                return;
+            }
+            custEdit = false;
             const parts = (c?.contact_name || '').trim().split(/\s+/);
             custDraft = { first_name: parts[0] || '', last_name: parts.slice(1).join(' ') || '', phone: '' };
+            clearOrderForm();
+        }
+
+        function clearOrderForm() {
+            orderFormOpen = false;
             orderItems = [];
             delivery = { city_ref: '', settlement_ref: '', city_name: '', warehouse_ref: '', warehouse_name: '', payer: 'recipient' };
             payment = { method: 'cod', prepay_amount: '' };
         }
 
         async function loadPanel() {
-            if (!activeId) return;
-            const forId = activeId;
+            const id = activeId;
+            if (!isOpenConversation(id)) return;
+            const request = { id };
+            panelLoad = request;
             try {
-                const res = await fetch(`/api/inbox/conversations/${forId}/panel`, { headers: { 'Accept': 'application/json' } });
+                const res = await fetch(`/api/inbox/conversations/${id}/panel`, { headers: { 'Accept': 'application/json' } });
                 const data = await res.json();
-                if (forId !== activeId) return; // встигли перемкнутись
+                if (!res.ok || request !== panelLoad || id !== activeId) return;
                 panel = data;
-            } catch (e) { panel = { customer: null, orders: [] }; }
-            if (currentConv) renderInfo(currentConv);
+                renderInfo(currentConv);
+            } catch (e) {}
         }
 
         function editCustomer() {
@@ -641,6 +731,8 @@
         }
 
         async function saveCustomer(btn) {
+            const id = activeId;
+            if (!isOpenConversation(id)) return;
             const errBox = document.getElementById('cust-err');
             errBox?.classList.add('d-none');
             let bad = false;
@@ -651,7 +743,7 @@
 
             btn.disabled = true;
             try {
-                const res = await fetch(`/api/inbox/conversations/${activeId}/attach-customer`, {
+                const res = await fetch(`/api/inbox/conversations/${id}/attach-customer`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' },
                     body: JSON.stringify({
@@ -664,8 +756,9 @@
                     const d = await res.json().catch(() => ({}));
                     throw new Error(d.message || 'Не вдалося зберегти клієнта');
                 }
-                custEdit = false;
-                await loadPanel();
+                if (panelConvId === id) custEdit = false;
+                else if (orderDrafts.has(id)) orderDrafts.get(id).custEdit = false;
+                if (isOpenConversation(id)) await loadPanel();
             } catch (e) {
                 if (errBox) { errBox.textContent = e.message; errBox.classList.remove('d-none'); }
             }
@@ -675,6 +768,7 @@
         // --- Нова пошта: пошук міста і відділення ---
         let npCityT = null, npWhT = null, npCityItems = [], npWhItems = [];
         function npCitySearch(q) {
+            const id = activeId;
             delivery.city_name = q; delivery.city_ref = ''; delivery.warehouse_ref = ''; delivery.warehouse_name = '';
             clearTimeout(npCityT);
             const list = document.getElementById('np-city-list');
@@ -682,7 +776,9 @@
             npCityT = setTimeout(async () => {
                 try {
                     const res = await fetch(`/nova-poshta/cities?q=${encodeURIComponent(q.trim())}`, { headers: { 'Accept': 'application/json' } });
-                    npCityItems = (await res.json()).data || [];
+                    const data = await res.json();
+                    if (!isOpenConversation(id) || delivery.city_name !== q || delivery.city_ref) return;
+                    npCityItems = data.data || [];
                     const l = document.getElementById('np-city-list');
                     if (!l) return;
                     l.innerHTML = npCityItems.length
@@ -700,13 +796,17 @@
             setTimeout(() => document.getElementById('np-wh')?.focus(), 60);
         }
         function npWhSearch(q) {
+            const id = activeId;
             delivery.warehouse_name = q; delivery.warehouse_ref = '';
             clearTimeout(npWhT);
             if (!delivery.city_ref) return;
+            const city = delivery.city_ref;
             npWhT = setTimeout(async () => {
                 try {
-                    const res = await fetch(`/nova-poshta/warehouses?city_ref=${encodeURIComponent(delivery.city_ref)}&q=${encodeURIComponent((q || '').trim())}`, { headers: { 'Accept': 'application/json' } });
-                    npWhItems = (await res.json()).data || [];
+                    const res = await fetch(`/nova-poshta/warehouses?city_ref=${encodeURIComponent(city)}&q=${encodeURIComponent((q || '').trim())}`, { headers: { 'Accept': 'application/json' } });
+                    const data = await res.json();
+                    if (!isOpenConversation(id) || delivery.city_ref !== city || delivery.warehouse_name !== q || delivery.warehouse_ref) return;
+                    npWhItems = data.data || [];
                     const l = document.getElementById('np-wh-list');
                     if (!l) return;
                     l.innerHTML = npWhItems.length
@@ -746,23 +846,28 @@
         function setPayMethod(m) { payment.method = m; renderInfo(currentConv); }
 
         async function saveOrderFromChat(btn) {
-            const err = document.getElementById('order-error');
-            err.classList.add('d-none');
+            const id = activeId;
+            if (!isOpenConversation(id) || panelConvId !== id || btn !== document.getElementById('order-save') || orderSaves.has(id)) return;
+            const context = `order-${id}`;
             const cust = panel?.customer;
             const useCard = cust && !custEdit;
             const first = useCard ? (cust.first_name || '') : custDraft.first_name;
             const last = useCard ? (cust.last_name || '') : custDraft.last_name;
             const phone = ((useCard ? cust.phone : custDraft.phone) || '').trim();
-            if (!phone) { err.textContent = 'Вкажіть телефон у блоці «Клієнт» і збережіть'; err.classList.remove('d-none'); return; }
-            if (!orderItems.length) { err.textContent = 'Додайте хоча б один товар'; err.classList.remove('d-none'); return; }
+            if (!phone) {
+                document.getElementById('cf-phone')?.classList.add('bad');
+                chatNotify('error', 'Вкажіть телефон у блоці «Клієнт».', context);
+                return;
+            }
+            if (!orderItems.length) {
+                chatNotify('error', 'Додайте хоча б один товар.', context);
+                return;
+            }
 
-            btn.disabled = true; const prev = btn.innerHTML;
-            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Зберігаю…';
             const payload = {
                 customer: { first_name: first, last_name: last, phone },
                 order: {
                     status: 'new', payment_status: 'unpaid', currency: 'UAH',
-                    source: currentConv.channel === 'instagram' ? 'instagram' : 'facebook',
                     comment_internal: 'Створено з чату',
                 },
                 items: orderItems.map(it => ({
@@ -778,33 +883,42 @@
                     recipient_name: (first + ' ' + last).trim() || null, recipient_phone: phone,
                 },
             };
+            orderSaves.add(id);
+            const prev = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Зберігаю…';
             try {
-                const res = await fetch('{{ route('orders.store') }}', {
+                const res = await fetch(`/api/inbox/conversations/${id}/orders`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' },
                     body: JSON.stringify(payload)
                 });
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.message || 'Не вдалося зберегти замовлення');
-                const orderId = data.data?.id;
-                if (orderId) {
-                    await fetch(`/api/inbox/conversations/${activeId}/attach-order`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' },
-                        body: JSON.stringify({ order_id: orderId })
-                    });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.data?.id) {
+                    if (isOpenConversation(id) && data.errors?.['customer.phone']) document.getElementById('cf-phone')?.classList.add('bad');
+                    const validation = Object.values(data.errors || {}).flat()[0];
+                    throw new Error(validation || data.message || 'Не вдалося зберегти замовлення. Спробуйте ще раз.');
                 }
-                orderItems = [];
-                delivery = { city_ref: '', settlement_ref: '', city_name: '', warehouse_ref: '', warehouse_name: '', payer: 'recipient' };
-                payment = { method: 'cod', prepay_amount: '' };
-                orderFormOpen = false;
-                await openConversation(activeId); // оновлює статус у шапці та списку
-                await loadPanel();
+                orderDrafts.delete(id);
+                if (panelConvId === id) {
+                    clearOrderForm();
+                    custEdit = false;
+                    renderInfo(currentConv);
+                }
+                if (isOpenConversation(id)) void openConversation(id);
+                void loadConversations();
+                chatNotify('success', 'Замовлення збережено.', context);
             } catch (e) {
-                err.textContent = e.message || 'Помилка збереження';
-                err.classList.remove('d-none');
+                chatNotify('error', e.message || 'Не вдалося зберегти замовлення.', context);
+            } finally {
+                orderSaves.delete(id);
+                btn.disabled = false;
+                btn.innerHTML = prev;
+                if (panelConvId === id) {
+                    const currentButton = document.getElementById('order-save');
+                    if (currentButton) currentButton.disabled = false;
+                }
             }
-            btn.disabled = false; btn.innerHTML = prev;
         }
 
         function renderInfo(c) {
@@ -951,8 +1065,7 @@
                     <div class="ib-sec-title mb-2"><i class="bi bi-credit-card text-success me-2"></i>Оплата</div>
                     ${payHtml}
                 </div>
-                <button class="btn btn-primary-gradient w-100 fw-semibold py-2 mt-3" onclick="saveOrderFromChat(this)"><i class="bi bi-check-lg me-1"></i>Зберегти замовлення</button>
-                <div id="order-error" class="ib-ferr mt-2 d-none"></div>`;
+                <button id="order-save" class="btn btn-primary-gradient w-100 fw-semibold py-2 mt-3" onclick="saveOrderFromChat(this)" ${orderSaves.has(c.id) ? 'disabled' : ''}><i class="bi bi-check-lg me-1"></i>Зберегти замовлення</button>`;
 
             // --- Замовлення клієнта ---
             const ordersCard = (panel?.orders || []).length ? `
@@ -1364,99 +1477,350 @@
             return `<div class="ib-row ${out ? 'out' : ''}"><div class="ib-ctx">${img}<span><i class="bi bi-pin-angle me-1"></i>${esc(c.label || 'Контекст')}</span></div></div>`;
         }
 
-        function renderMessages(messages, opts = {}) {
-            const box = document.getElementById('thread-messages');
-            if (Object.hasOwn(opts, 'sourceContext')) renderPinnedSource(opts.sourceContext);
-            const expanded = sourceExpanded(box);
-            // Чи був користувач унизу ПЕРЕД оновленням (міряємо до зміни вмісту).
-            const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-            box.innerHTML = messages.map((m, i) => {
-                const out = m.direction === 'out';
-                const atts = (m.attachments || []).map(a => {
-                    const t = (a.type || '');
-                    if (t.includes('image') || (!t && a.url)) return a.url ? `<img src="${esc(a.url)}" onerror="this.remove()">` : '';
-                    if (t.includes('audio')) return `<div style="display:flex;flex-direction:column;gap:6px"><span style="font-size:.82rem;opacity:.85"><i class="bi bi-mic-fill me-1"></i>Голосове повідомлення</span>${a.url ? `<audio controls preload="none" src="${esc(a.url)}" style="max-width:240px;height:36px"></audio>` : ''}</div>`;
-                    if (t.includes('video')) return a.url ? `<video src="${esc(a.url)}" controls style="max-width:240px;border-radius:10px"></video>` : '';
-                    return `<span style="font-size:.82rem;opacity:.85"><i class="bi bi-paperclip me-1"></i>Вкладення${a.url ? ` · <a href="${esc(a.url)}" target="_blank" rel="noopener">відкрити</a>` : ''}</span>`;
-                }).join('');
-                const hasImg = (m.attachments || []).some(a => (a.type || '').includes('image') || (!a.type && a.url));
-                const media = hasImg && !m.text ? ' media' : '';
-                const next = messages[i + 1];
-                // Галочки ✓✓ ЗАВЖДИ на останньому нашому повідомленні: сині — прочитано, сірі — ні.
-                const isLastOut = out && m.id === opts.lastOutId;
-                const ticks = isLastOut ? ` <i class="bi bi-check2-all" style="font-size:1rem;vertical-align:-2px;color:${opts.lastOutRead ? '#2563eb' : '#9aa0a6'}" title="${opts.lastOutRead ? 'Переглянуто' : 'Доставлено'}"></i>` : '';
-                const showTime = !next || next.direction !== m.direction || isLastOut;
-                const time = showTime ? `<div class="ib-time-mini ${out ? 'out' : ''}">${esc(m.sent_at_human || '')}${ticks}</div>` : '';
-                const aiMark = m.sender === 'ai' ? '<i class="bi bi-stars me-1" style="font-size:.72rem;opacity:.85" title="Відповів AI-агент"></i>' : '';
-                return `${ctxHtml(m.context, out, 'message-' + m.id)}<div class="ib-row ${out ? 'out' : ''}"><div class="ib-bub ${out ? 'out' : 'in'}${media}">${aiMark}${m.text ? esc(m.text) : ''}${atts}</div></div>${time}`;
-            }).join('');
-            restoreSourceExpanded(box, expanded);
-            appendPending();
-            // Скролимо вниз лише при відкритті чату / після відправки, або якщо користувач і так був унизу.
-            if (opts.forceBottom || wasAtBottom) {
-                box.scrollTop = box.scrollHeight;
+        const threadMessagesBox = document.getElementById('thread-messages');
+        const threadMessageItems = document.getElementById('thread-message-items');
+        const threadLoadOlder = document.getElementById('thread-load-older');
+        const threadLatest = document.getElementById('thread-latest');
+        const MEDIA_RECHECK_LIMIT = 3;
+
+        async function fetchMessagePage(id, cursor = '') {
+            const res = await fetch(`/api/inbox/conversations/${id}/messages${cursor}`, { headers: { 'Accept': 'application/json' } });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.conversation?.id !== id || !Array.isArray(data.messages)) {
+                throw new Error('Не вдалося завантажити повідомлення. Спробуйте ще раз.');
+            }
+            return data;
+        }
+
+        function compareThreadMessages(a, b) {
+            return (a.sort_at ?? 0) - (b.sort_at ?? 0) || a.id - b.id;
+        }
+
+        function createThreadHistory(data) {
+            threadMessageItems.replaceChildren();
+            return {
+                id: data.conversation.id,
+                messages: data.messages,
+                nodes: new Map(),
+                before: data.pagination?.before ?? null,
+                after: data.pagination?.after ?? 0,
+                hasMore: Boolean(data.pagination?.has_more),
+                olderPending: false,
+                polling: false,
+                readPending: false,
+                readBoundaries: [],
+                mediaChecks: needsMediaRefresh(data.messages) ? MEDIA_RECHECK_LIMIT : 0,
+            };
+        }
+
+        function needsMediaRefresh(messages) {
+            return messages.some(message => message.direction === 'in' && message.attachments?.some(attachment => {
+                if (!attachment.url) return true;
+                try { return new window.URL(attachment.url, location.href).origin !== location.origin; }
+                catch (e) { return false; }
+            }));
+        }
+
+        function mergeThreadMessages(history, messages, { older = false, knownOnly = false } = {}) {
+            const byId = new Map(history.messages.map(message => [message.id, message]));
+            const first = history.messages[0];
+            let changed = false;
+            for (const message of messages) {
+                const previous = byId.get(message.id);
+                // Давнє повідомлення із запізнілого вебхука лишається доступним через старішу сторінку.
+                if (!previous && (knownOnly || (!older && history.hasMore && first && compareThreadMessages(message, first) < 0))) continue;
+                if (previous && JSON.stringify(previous) === JSON.stringify(message)) continue;
+                byId.set(message.id, message);
+                changed = true;
+            }
+            if (changed) history.messages = [...byId.values()].sort(compareThreadMessages);
+        }
+
+        function isThreadCurrent(history) {
+            return history === threadHistory && isOpenConversation(history.id);
+        }
+
+        function isThreadVisible(history) {
+            return isThreadCurrent(history) && ibTab === 'msgs' && !document.hidden && threadMessagesBox.clientHeight > 0;
+        }
+
+        function updateHistoryControls(history) {
+            threadLoadOlder.classList.toggle('d-none', !history.hasMore);
+            threadLoadOlder.disabled = history.olderPending;
+            threadLoadOlder.textContent = history.olderPending ? 'Завантаження…' : 'Завантажити старіші';
+            threadLatest.classList.toggle('d-none', threadMessagesBox.scrollHeight - threadMessagesBox.clientHeight - threadMessagesBox.scrollTop < 120);
+        }
+
+        async function loadOlderMessages() {
+            const history = threadHistory;
+            if (!history || !isThreadCurrent(history) || !history.hasMore || !history.before || history.olderPending) return;
+            history.olderPending = true;
+            updateHistoryControls(history);
+            try {
+                const data = await fetchMessagePage(history.id, '?before=' + encodeURIComponent(history.before));
+                if (!isThreadCurrent(history)) return;
+                const atButton = document.activeElement === threadLoadOlder;
+                mergeThreadMessages(history, data.messages, { older: true });
+                history.before = data.pagination?.before ?? null;
+                history.hasMore = Boolean(data.pagination?.has_more);
+                renderThreadHistory(history, data.conversation, { preservePosition: true });
+                if (atButton) threadMessagesBox.focus({ preventScroll: true });
+                updateHistoryControls(history);
+                if (history.olderFailed) chatNotify('success', 'Старіші повідомлення завантажено.', `history-${history.id}`);
+                history.olderFailed = false;
+                void acknowledgeVisibleMessages();
+            } catch (e) {
+                history.olderFailed = true;
+                if (isThreadCurrent(history)) chatNotify('error', 'Не вдалося завантажити старіші повідомлення. Спробуйте ще раз.', `history-${history.id}`);
+            } finally {
+                history.olderPending = false;
+                if (history === threadHistory) updateHistoryControls(history);
             }
         }
 
-        function showErr(m) { const e = document.getElementById('reply-error'); e.textContent = m; e.classList.remove('d-none'); }
+        async function pollThreadMessages() {
+            const history = threadHistory;
+            if (!history || !isThreadVisible(history) || history.polling) return;
+            history.polling = true;
+            try {
+                const refreshMedia = history.mediaChecks > 0;
+                let data;
+                // Обмежуємо роботу одного циклу. Наступний цикл продовжить із останнього курсора.
+                for (let page = 0; page < 4; page++) {
+                    data = await fetchMessagePage(history.id, `?after=${history.after}`);
+                    if (!isThreadCurrent(history)) return;
+                    mergeThreadMessages(history, data.messages);
+                    const after = data.pagination?.after;
+                    if (needsMediaRefresh(data.messages)) history.mediaChecks = MEDIA_RECHECK_LIMIT;
+                    if (!Number.isSafeInteger(after) || after <= history.after) break;
+                    history.after = after;
+                    if (!data.pagination.has_newer) break;
+                }
+                if (refreshMedia && !data.pagination?.has_newer) {
+                    // Локальна копія вкладення може з'явитися без нового повідомлення.
+                    history.mediaChecks--;
+                    try {
+                        const latest = await fetchMessagePage(history.id);
+                        if (!isThreadCurrent(history)) return;
+                        mergeThreadMessages(history, latest.messages, { knownOnly: true });
+                        if (!needsMediaRefresh(latest.messages)) history.mediaChecks = 0;
+                        data = latest;
+                    } catch (e) {}
+                }
+                if (isThreadCurrent(history)) {
+                    renderThreadHistory(history, data.conversation);
+                    await acknowledgeVisibleMessages();
+                }
+            } catch (e) {
+                // Курсор лишається на останній отриманій сторінці.
+                if (isThreadCurrent(history)) renderThreadHistory(history, history.presentation);
+            } finally {
+                history.polling = false;
+            }
+        }
 
-        // Оптимістична відправка тексту: бульбашка зʼявляється миттєво,
-        // POST іде у фоні; при помилці — позначка «не надіслано».
+        async function acknowledgeVisibleMessages() {
+            const history = threadHistory;
+            if (!history || !isThreadVisible(history) || history.readPending) return;
+            const viewport = threadMessagesBox.getBoundingClientRect();
+            const visible = history.messages.findLast(message => {
+                if (message.direction !== 'in' || history.readBoundaries.some(bound => coversReadBoundary(bound, message))) return false;
+                const bubble = history.nodes.get(message.id)?.querySelector('.ib-bub');
+                if (!bubble) return false;
+                const rect = bubble.getBoundingClientRect();
+                return rect.bottom > viewport.top && rect.top < viewport.bottom && rect.bottom > rect.top;
+            });
+            if (!visible) return;
+
+            history.readPending = true;
+            let confirmed = false;
+            try {
+                const res = await fetch(`/api/inbox/conversations/${history.id}/read`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' },
+                    body: JSON.stringify({ message_id: visible.id }),
+                });
+                if (!res.ok) return;
+                const data = await res.json();
+                history.readBoundaries = history.readBoundaries.filter(bound => !coversReadBoundary(visible, bound));
+                history.readBoundaries.push(visible);
+                confirmed = true;
+                if (!isThreadCurrent(history) || !Number.isInteger(data.unread)) return;
+                const row = allConvs.find(c => c.id === history.id);
+                if (row && row.unread !== data.unread) {
+                    row.unread = data.unread;
+                    renderConvList();
+                }
+            } catch (e) {
+                // Якщо підтвердження не дійшло, наступний цикл повторить його для видимої репліки.
+            } finally {
+                history.readPending = false;
+                if (confirmed && history === threadHistory) void acknowledgeVisibleMessages();
+            }
+        }
+
+        function coversReadBoundary(bound, message) {
+            // Сервер враховує і порядок вставлення, і час відправлення запізнілих реплік.
+            return bound.id >= message.id && (bound.sort_at ?? 0) >= (message.sort_at ?? 0);
+        }
+
+        function renderThreadHistory(history, conversation, opts = {}) {
+            renderPinnedSource(conversation.source_context ?? null);
+            const previous = history.presentation;
+            history.presentation = conversation;
+            if (history.renderedMessages !== history.messages || previous?.last_out_id !== conversation.last_out_id
+                || previous?.last_out_read !== conversation.last_out_read) {
+                renderMessages(history, { ...opts, lastOutId: conversation.last_out_id, lastOutRead: conversation.last_out_read });
+                history.renderedMessages = history.messages;
+            }
+            updateHistoryControls(history);
+        }
+
+        function renderMessages(history, opts) {
+            const box = threadMessagesBox;
+            const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+            const followLatest = !opts.preservePosition && (opts.forceBottom || wasAtBottom);
+            const viewportTop = box.getBoundingClientRect().top;
+            const anchor = !followLatest && [...threadMessageItems.children].find(el => el.dataset.messageId && el.getBoundingClientRect().bottom > viewportTop);
+            const anchorTop = anchor ? anchor.getBoundingClientRect().top : null;
+            updateHistoryControls(history);
+            threadMessageItems.querySelectorAll('[data-opt]').forEach(el => el.remove());
+            let position = threadMessageItems.firstElementChild;
+            history.messages.forEach((message, i) => {
+                const next = history.messages[i + 1];
+                let element = history.nodes.get(message.id);
+                if (!element) {
+                    element = document.createElement('div');
+                    element.className = 'ib-message';
+                    element.dataset.messageId = message.id;
+                    history.nodes.set(message.id, element);
+                }
+                if (element !== position) threadMessageItems.insertBefore(element, position);
+                position = element.nextElementSibling;
+
+                const ticks = message.id === opts.lastOutId ? Boolean(opts.lastOutRead) : null;
+                if (element.message === message && element.nextDirection === next?.direction && element.readTicks === ticks) return;
+                const expanded = sourceExpanded(element);
+                element.innerHTML = threadMessageHtml(message, next, ticks);
+                restoreSourceExpanded(element, expanded);
+                element.message = message;
+                element.nextDirection = next?.direction;
+                element.readTicks = ticks;
+            });
+            pendingTexts = pendingTexts.filter(p => p.convId !== history.id || !isPendingMessageLoaded(p, history));
+            appendPending();
+            if (followLatest) box.scrollTop = box.scrollHeight;
+            else if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+        }
+
+        function threadMessageHtml(m, next, readTicks) {
+            const out = m.direction === 'out';
+            const atts = (m.attachments || []).map(a => {
+                const t = (a.type || '');
+                if (t.includes('image') || (!t && a.url)) return a.url ? `<img src="${esc(a.url)}" onerror="this.remove()">` : '';
+                if (t.includes('audio')) return `<div style="display:flex;flex-direction:column;gap:6px"><span style="font-size:.82rem;opacity:.85"><i class="bi bi-mic-fill me-1"></i>Голосове повідомлення</span>${a.url ? `<audio controls preload="none" src="${esc(a.url)}" style="max-width:240px;height:36px"></audio>` : ''}</div>`;
+                if (t.includes('video')) return a.url ? `<video src="${esc(a.url)}" controls style="max-width:240px;border-radius:10px"></video>` : '';
+                return `<span style="font-size:.82rem;opacity:.85"><i class="bi bi-paperclip me-1"></i>Вкладення${a.url ? ` · <a href="${esc(a.url)}" target="_blank" rel="noopener">відкрити</a>` : ''}</span>`;
+            }).join('');
+            const hasImg = (m.attachments || []).some(a => (a.type || '').includes('image') || (!a.type && a.url));
+            const media = hasImg && !m.text ? ' media' : '';
+            // Галочки на останньому вихідному повідомленні: сині — прочитано, сірі — доставлено.
+            const isLastOut = out && readTicks !== null;
+            const ticks = isLastOut ? ` <i class="bi bi-check2-all" style="font-size:1rem;vertical-align:-2px;color:${readTicks ? '#2563eb' : '#9aa0a6'}" title="${readTicks ? 'Переглянуто' : 'Доставлено'}"></i>` : '';
+            const showTime = !next || next.direction !== m.direction || isLastOut;
+            const time = showTime ? `<div class="ib-time-mini ${out ? 'out' : ''}">${esc(m.sent_at_human || '')}${ticks}</div>` : '';
+            const aiMark = m.sender === 'ai' ? '<i class="bi bi-stars me-1" style="font-size:.72rem;opacity:.85" title="Відповів AI-агент"></i>' : '';
+            return `${ctxHtml(m.context, out, 'message-' + m.id)}<div class="ib-row ${out ? 'out' : ''}"><div class="ib-bub ${out ? 'out' : 'in'}${media}">${aiMark}${m.text ? esc(m.text) : ''}${atts}</div></div>${time}`;
+        }
+
+        // Показуємо текст у гілці, поки Meta підтверджує надсилання.
         let optSeq = 0, pendingTexts = [];
 
         function optBubbleHtml(p) {
-            return `<div class="ib-row out" data-opt="${p.key}"><div class="ib-bub out">${esc(p.text)}</div></div>`
-                + (p.failed ? '<div class="ib-time-mini out" style="color:#dc3545">не надіслано — спробуйте ще раз</div>' : '');
+            return `<div class="ib-row out" data-opt="${p.key}"><div class="ib-bub out">${esc(p.text)}</div></div>`;
         }
 
         function appendPending() {
             const mine = pendingTexts.filter(p => p.convId === activeId);
             if (!mine.length) return;
-            const box = document.getElementById('thread-messages');
-            mine.forEach(p => box.insertAdjacentHTML('beforeend', optBubbleHtml(p)));
+            mine.forEach(p => threadMessageItems.insertAdjacentHTML('beforeend', optBubbleHtml(p)));
         }
 
-        function sendTextOptimistic(text, convId) {
-            if (!convId || !text) return;
-            const p = { key: ++optSeq, convId, text, failed: false };
+        function isPendingMessageLoaded(pending, history) {
+            return pending.messageId !== null && (history.nodes.has(pending.messageId) || history.after >= pending.messageId);
+        }
+
+        function removePending(pending) {
+            pendingTexts = pendingTexts.filter(item => item !== pending);
+            threadMessageItems.querySelector(`[data-opt="${pending.key}"]`)?.remove();
+        }
+
+        async function sendTextOptimistic(text, convId) {
+            const p = { key: ++optSeq, convId, text, messageId: null };
             pendingTexts.push(p);
             if (convId === activeId) {
-                const box = document.getElementById('thread-messages');
-                box.insertAdjacentHTML('beforeend', optBubbleHtml(p));
-                box.scrollTop = box.scrollHeight;
+                threadMessageItems.insertAdjacentHTML('beforeend', optBubbleHtml(p));
+                threadMessagesBox.scrollTop = threadMessagesBox.scrollHeight;
             }
-            fetch(`/api/inbox/conversations/${convId}/send`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' },
-                body: JSON.stringify({ text })
-            })
-                .then(r => r.json().then(d => ({ ok: r.ok && d.ok, d })).catch(() => ({ ok: false, d: {} })))
-                .catch(() => ({ ok: false, d: {} }))
-                .then(({ ok, d }) => {
-                    if (ok) {
-                        pendingTexts = pendingTexts.filter(x => x.key !== p.key);
-                        loadConversations();
-                        return;
-                    }
-                    p.failed = true;
-                    const el = document.querySelector(`[data-opt="${p.key}"]`);
-                    if (el && p.convId === activeId) {
-                        el.insertAdjacentHTML('afterend', '<div class="ib-time-mini out" style="color:#dc3545">не надіслано — спробуйте ще раз</div>');
-                        el.parentElement.scrollTop = el.parentElement.scrollHeight;
-                    }
+            try {
+                const res = await fetch(`/api/inbox/conversations/${convId}/send`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' },
+                    body: JSON.stringify({ text })
                 });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.ok) throw new Error(data.error || data.message || 'Не вдалося надіслати повідомлення.');
+                p.messageId = Number.isSafeInteger(data.message?.id) ? data.message.id : null;
+                if (p.messageId === null || (threadHistory?.id === convId && isPendingMessageLoaded(p, threadHistory))) removePending(p);
+                if (isOpenConversation(convId)) void pollThreadMessages();
+            } catch (e) {
+                removePending(p);
+                throw e;
+            }
         }
 
-        let staged = [], sendingNow = false;
+        const replyDrafts = new Map();
         const replyTa = document.getElementById('reply-input');
+
+        function replyDraft(id = activeId) {
+            if (!replyDrafts.has(id)) replyDrafts.set(id, { text: '', attachments: [], sending: false, failed: false });
+            return replyDrafts.get(id);
+        }
+
+        function canCompose() {
+            return isOpenConversation(activeId) && !replyDraft().sending;
+        }
+
+        function updateComposer() {
+            const sending = activeId !== null && replyDraft().sending;
+            const disabled = !canCompose();
+            replyTa.disabled = disabled;
+            document.getElementById('file-input').disabled = disabled;
+            document.getElementById('like-btn').disabled = disabled;
+            const button = document.getElementById('send-btn');
+            button.disabled = disabled;
+            button.innerHTML = sending ? '<span class="spinner-border spinner-border-sm"></span>' : '<i class="bi bi-send-fill"></i>';
+            autoGrow();
+        }
+
+        function renderReplyDraft() {
+            replyTa.value = replyDraft().text;
+            renderStaged();
+        }
+
         function autoGrow() {
             replyTa.style.height = 'auto';
             replyTa.style.height = Math.min(replyTa.scrollHeight, 200) + 'px';
-            const has = replyTa.value.trim().length > 0 || staged.length > 0 || sendingNow;
+            const draft = replyDrafts.get(activeId);
+            const has = replyTa.value.trim().length > 0 || draft?.attachments.length > 0 || draft?.sending;
             document.getElementById('like-btn').classList.toggle('d-none', has);
             document.getElementById('send-btn').classList.toggle('d-none', !has);
         }
-        replyTa.addEventListener('input', autoGrow);
+        replyTa.addEventListener('input', () => {
+            if (!canCompose()) return;
+            replyDraft().text = replyTa.value;
+            autoGrow();
+        });
         replyTa.addEventListener('paste', (e) => {
             const clipboard = e.clipboardData;
             if (!clipboard) return;
@@ -1471,8 +1835,7 @@
             // Звичайний текст вставляє браузер; зображення додаємо до чернетки вкладень.
             if (!images.length) return;
             e.preventDefault();
-            if (!activeId || sendingNow) return;
-            stageFiles(images);
+            if (canCompose()) stageFiles(images);
         });
         replyTa.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -1481,49 +1844,63 @@
             }
         });
 
-        document.getElementById('reply-form').addEventListener('submit', async (e) => {
+        document.getElementById('reply-form').addEventListener('submit', (e) => {
             e.preventDefault();
-            if (sendingNow) return;
-            const input = document.getElementById('reply-input');
-            const text = input.value.trim();
-            if (!staged.length && !text) return;
-            document.getElementById('reply-error').classList.add('d-none');
-            const convId = activeId;
-
-            // Лише текст — миттєва бульбашка, нічого не блокуємо.
-            if (!staged.length) {
-                input.value = '';
-                sendTextOptimistic(text, convId);
-                input.focus(); autoGrow();
-                return;
-            }
-
-            // Є вкладення — черга зі спінерами, кнопка залочена до кінця.
-            sendingNow = true;
-            input.disabled = true;
-            const sBtn = document.getElementById('send-btn');
-            sBtn.disabled = true; sBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
-            let okAll = true;
-            while (staged.length) {
-                const item = staged[0];
-                item.sending = true; renderStaged();
-                const ok = item.kind === 'file'
-                    ? await uploadAndSendFile(item.file, convId)
-                    : await sendGalleryImage(item.id, convId);
-                if (!ok) { item.sending = false; okAll = false; renderStaged(); break; }
-                staged.shift(); renderStaged();
-            }
-            if (okAll && convId === activeId) { await openConversation(convId); }
-            if (okAll && text) { sendTextOptimistic(text, convId); input.value = ''; }
-            sendingNow = false;
-            input.disabled = false; sBtn.disabled = false; sBtn.innerHTML = '<i class="bi bi-send-fill"></i>';
-            input.focus(); autoGrow();
+            void sendReply();
         });
 
-        function sendLike() { if (!activeId || sendingNow) return; sendTextOptimistic('👍', activeId); }
+        async function sendReply(like = false) {
+            if (!canCompose()) return;
+            const id = activeId;
+            const draft = replyDraft(id);
+            const context = `send-${id}`;
+            const text = like ? '👍' : draft.text.trim();
+            if (like && (draft.text.trim() || draft.attachments.length)) return;
+            if (!text && !draft.attachments.length) return;
+
+            draft.sending = true;
+            updateComposer();
+            let sentAttachment = false;
+            try {
+                while (draft.attachments.length) {
+                    const item = draft.attachments[0];
+                    item.sending = true;
+                    if (id === activeId) renderStaged();
+                    try {
+                        if (item.kind === 'file') await uploadAndSendFile(item.file, id);
+                        else await sendGalleryImage(item.id, id);
+                    } finally {
+                        item.sending = false;
+                    }
+                    draft.attachments.shift();
+                    sentAttachment = true;
+                }
+                if (text) await sendTextOptimistic(text, id);
+                if (!like) draft.text = '';
+                if (draft.failed) chatNotify('success', 'Повідомлення надіслано.', context);
+                draft.failed = false;
+                void loadConversations();
+            } catch (e) {
+                draft.failed = true;
+                chatNotify('error', e.message || 'Не вдалося надіслати повідомлення. Спробуйте ще раз.', context);
+            } finally {
+                draft.sending = false;
+                if (id === activeId) {
+                    renderReplyDraft();
+                    updateComposer();
+                    if (isOpenConversation(id)) {
+                        replyTa.focus();
+                        if (sentAttachment) void openConversation(id);
+                    }
+                }
+            }
+        }
+
+        function sendLike() { return sendReply(true); }
 
         const EMOJIS = ['😊','😂','❤️','👍','🙏','🔥','😍','🎉','👌','✅','🤝','😉','🙂','😅','💪','👋','📦','🚚','💰','❓','😎','🤔','🥰','👏','💯','🙌','😢','🤗'];
         function toggleEmoji() {
+            if (!canCompose()) return;
             document.getElementById('tpl-pop').classList.add('d-none');
             const p = document.getElementById('emoji-pop');
             if (!p.dataset.filled) {
@@ -1532,9 +1909,16 @@
             }
             p.classList.toggle('d-none');
         }
-        function insertText(t) { const i = document.getElementById('reply-input'); i.value += t; i.focus(); autoGrow(); }
+        function insertText(t) {
+            if (!canCompose()) return;
+            replyTa.value += t;
+            replyDraft().text = replyTa.value;
+            replyTa.focus();
+            autoGrow();
+        }
 
         async function toggleTpl() {
+            if (!canCompose()) return;
             document.getElementById('emoji-pop').classList.add('d-none');
             const p = document.getElementById('tpl-pop');
             p.classList.toggle('d-none');
@@ -1550,79 +1934,87 @@
             }
         }
         function useTpl(i) {
-            document.getElementById('reply-input').value = tplItems[i].content;
+            if (!canCompose()) return;
+            replyTa.value = replyDraft().text = tplItems[i].content;
             document.getElementById('tpl-pop').classList.add('d-none');
-            document.getElementById('reply-input').focus();
+            replyTa.focus();
             autoGrow();
         }
 
         function renderStaged() {
             const box = document.getElementById('attach-preview');
-            if (!staged.length) { box.classList.add('d-none'); box.innerHTML = ''; autoGrow(); return; }
+            const draft = replyDrafts.get(activeId);
+            if (!draft?.attachments.length) { box.classList.add('d-none'); box.innerHTML = ''; autoGrow(); return; }
             box.classList.remove('d-none');
-            box.innerHTML = staged.map((s, i) => `
+            box.innerHTML = draft.attachments.map((s, i) => `
                 <div class="ib-attach-item">
                     ${s.url ? `<img src="${s.url}">` : '<span class="ib-attach-file"><i class="bi bi-file-earmark-text"></i></span>'}
                     ${s.sending
                         ? '<span class="ib-attach-spin"><span class="spinner-border spinner-border-sm"></span></span>'
-                        : `<button type="button" class="ib-attach-x" onclick="removeStaged(${i})" title="Прибрати"><i class="bi bi-x"></i></button>`}
+                        : `<button type="button" class="ib-attach-x" onclick="removeStaged(${i})" title="Прибрати" ${draft.sending ? 'disabled' : ''}><i class="bi bi-x"></i></button>`}
                 </div>`).join('');
             autoGrow();
         }
 
         function removeStaged(i) {
-            staged.splice(i, 1);
+            if (!canCompose()) return;
+            replyDraft().attachments.splice(i, 1);
             renderStaged();
+        }
+
+        function chooseReplyFiles() {
+            if (!canCompose()) return;
+            const input = document.getElementById('file-input');
+            input.dataset.conversationId = String(activeId);
+            input.click();
         }
 
         function stageFile(input) {
-            if (!input.files.length) return;
-            stageFiles(input.files);
-            document.getElementById('reply-error').classList.add('d-none');
+            const id = input.dataset?.conversationId ? Number(input.dataset.conversationId) : activeId;
+            if (input.files.length) stageFiles(input.files, id);
             input.value = '';
         }
 
-        function stageFiles(files) {
+        function stageFiles(files, id = activeId) {
+            const draft = replyDrafts.get(id);
+            if (!draft || draft.sending) return;
             for (const f of files) {
                 const item = { kind: 'file', file: f, url: null };
-                staged.push(item);
+                draft.attachments.push(item);
                 if (f.type.startsWith('image/')) {
                     const reader = new FileReader();
-                    reader.onload = ev => { item.url = ev.target.result; renderStaged(); };
+                    reader.onload = ev => {
+                        item.url = ev.target.result;
+                        if (activeId === id && draft.attachments.includes(item)) renderStaged();
+                    };
                     reader.readAsDataURL(f);
                 }
             }
-            renderStaged();
+            if (activeId === id) renderStaged();
         }
 
         async function uploadAndSendFile(file, convId) {
             const fd = new FormData();
             fd.append('file', file);
-            try {
-                const res = await fetch(`/api/inbox/conversations/${convId}/send-attachment`, {
-                    method: 'POST', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' }, body: fd
-                });
-                const data = await res.json();
-                if (!res.ok || !data.ok) throw new Error(data.error || 'Не вдалося надіслати');
-                return true;
-            } catch (err) { showErr(err.message); return false; }
+            const res = await fetch(`/api/inbox/conversations/${convId}/send-attachment`, {
+                method: 'POST', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' }, body: fd
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) throw new Error(data.error || data.message || 'Не вдалося надіслати вкладення.');
         }
 
         async function sendGalleryImage(id, convId) {
-            try {
-                const res = await fetch(`/api/inbox/conversations/${convId}/send-gallery`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' },
-                    body: JSON.stringify({ id })
-                });
-                const data = await res.json();
-                if (!res.ok || !data.ok) throw new Error(data.error || 'Не вдалося надіслати');
-                return true;
-            } catch (err) { showErr(err.message); return false; }
+            const res = await fetch(`/api/inbox/conversations/${convId}/send-gallery`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' },
+                body: JSON.stringify({ id })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) throw new Error(data.error || data.message || 'Не вдалося надіслати фото.');
         }
 
         // --- Галерея у модальному вікні з мультивибором ---
-        let galleryItems = [], gallerySelected = [];
+        let galleryItems = [], gallerySelected = [], galleryRequest = null;
         function ensureGalleryModal() {
             if (document.getElementById('gallery-modal')) return;
             const el = document.createElement('div');
@@ -1647,7 +2039,9 @@
             document.body.appendChild(el);
         }
         async function openGalleryModal() {
-            if (!activeId) { showErr('Спершу відкрийте діалог'); return; }
+            if (!canCompose()) return;
+            const request = { id: activeId };
+            galleryRequest = request;
             ensureGalleryModal();
             gallerySelected = [];
             updateGalleryFooter();
@@ -1657,13 +2051,19 @@
             try {
                 const res = await fetch('/api/saved-files', { headers: { 'Accept': 'application/json' } });
                 const json = await res.json();
+                if (galleryRequest !== request) return;
                 galleryItems = (json.data || json || []).filter(f => f.type === 'image' && f.url);
                 grid.innerHTML = galleryItems.length
                     ? galleryItems.map(it => `<div class="ib-mtile" data-id="${it.id}" onclick="toggleGalleryTile(${it.id})"><img src="${esc(it.url)}" loading="lazy"><span class="num"></span></div>`).join('')
                     : '<div class="text-muted small p-3" style="grid-column:1/-1">Галерея порожня. Додайте фото в розділі «Галерея».</div>';
-            } catch (e) { grid.innerHTML = '<div class="text-danger small p-3" style="grid-column:1/-1">Помилка завантаження</div>'; }
+            } catch (e) {
+                if (galleryRequest === request) grid.innerHTML = '<div class="text-danger small p-3" style="grid-column:1/-1">Помилка завантаження</div>';
+            }
         }
-        function closeGalleryModal() { document.getElementById('gallery-modal')?.classList.add('d-none'); }
+        function closeGalleryModal() {
+            galleryRequest = null;
+            document.getElementById('gallery-modal')?.classList.add('d-none');
+        }
         function toggleGalleryTile(id) {
             const i = gallerySelected.indexOf(id);
             if (i >= 0) gallerySelected.splice(i, 1); else gallerySelected.push(id);
@@ -1682,10 +2082,11 @@
             if (btn) { btn.disabled = n === 0; btn.textContent = n ? ('Додати (' + n + ')') : 'Додати'; }
         }
         function addSelectedGallery() {
-            if (!gallerySelected.length) return;
+            if (!canCompose() || galleryRequest?.id !== activeId || !gallerySelected.length) return;
+            const attachments = replyDraft().attachments;
             for (const id of gallerySelected) {
                 const it = galleryItems.find(g => g.id === id);
-                if (it) staged.push({ kind: 'gallery', id: it.id, url: it.url });
+                if (it) attachments.push({ kind: 'gallery', id: it.id, url: it.url });
             }
             closeGalleryModal();
             renderStaged();
@@ -1769,6 +2170,7 @@
             document.getElementById('conv-list').classList.toggle('d-none', t !== 'msgs');
             document.getElementById('comments-list').classList.toggle('d-none', t !== 'comments');
             if (t === 'comments') loadComments();
+            else void acknowledgeVisibleMessages();
         }
 
         function setCmFilter(f, btn) {
@@ -1935,16 +2337,28 @@
             if (cid) openConversation(parseInt(cid, 10));
         });
         loadComments();
+        threadLoadOlder.addEventListener('click', loadOlderMessages);
+        threadLatest.addEventListener('click', () => {
+            threadMessagesBox.scrollTop = threadMessagesBox.scrollHeight;
+            threadMessagesBox.focus({ preventScroll: true });
+            if (threadHistory) updateHistoryControls(threadHistory);
+            void acknowledgeVisibleMessages();
+        });
+        let historyScrollFrame = null;
+        threadMessagesBox.addEventListener('scroll', () => {
+            if (historyScrollFrame !== null) return;
+            historyScrollFrame = window.requestAnimationFrame(() => {
+                historyScrollFrame = null;
+                if (threadHistory) updateHistoryControls(threadHistory);
+                void acknowledgeVisibleMessages();
+            });
+        }, { passive: true });
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) void acknowledgeVisibleMessages();
+        });
         setInterval(() => {
-            loadConversations();
+            void pollThreadMessages().then(loadConversations);
             loadComments();
-            if (activeId) {
-                const forId = activeId;
-                fetch(`/api/inbox/conversations/${forId}/messages`, { headers: { 'Accept': 'application/json' } })
-                    .then(r => r.json()).then(d => {
-                        if (forId === activeId) renderMessages(d.messages, { lastOutId: d.conversation?.last_out_id, lastOutRead: d.conversation?.last_out_read, sourceContext: d.conversation?.source_context ?? null });
-                    }).catch(() => {});
-            }
         }, 6000);
     </script>
     @endpush

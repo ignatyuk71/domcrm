@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\StoreOrderRequest;
 use App\Models\ChatStatus;
 use App\Models\Customer;
 use App\Models\InboxConversation;
@@ -10,13 +11,19 @@ use App\Models\MetaConnection;
 use App\Models\Order;
 use App\Models\SavedFile;
 use App\Services\Ai\AiAgentService;
+use App\Services\Inbox\MessageHistory;
 use App\Services\Meta\InboxReceiptStorage;
 use App\Services\Meta\MetaSendService;
 use App\Services\Meta\MetaSyncService;
+use App\Services\Orders\OrderService;
+use App\Support\PhoneNormalizer;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class InboxController extends Controller
@@ -106,16 +113,17 @@ class InboxController extends Controller
         ]);
     }
 
-    /** Повідомлення діалогу + позначити прочитаним. */
-    public function messages(InboxConversation $conversation, InboxReceiptStorage $receipts)
+    /** Сторінка історії діалогу. */
+    public function messages(Request $request, InboxConversation $conversation, InboxReceiptStorage $receipts, MessageHistory $history)
     {
+        $cursor = $request->validate([
+            'before' => ['sometimes', 'required', 'string', 'max:32', 'prohibits:after'],
+            'after' => ['sometimes', 'required', 'integer', 'min:0'],
+        ]);
         $conversation->loadMissing(['connection:id,page_name,page_id', 'contact:id,name,external_id,profile_pic,meta_connection_id,channel']);
 
-        $items = $conversation->messages()
-            ->orderBy('sent_at')
-            ->orderBy('id')
-            ->limit(500)
-            ->get();
+        [$items, $pagination] = $history->page($conversation, $cursor['before'] ?? null,
+            isset($cursor['after']) ? (int) $cursor['after'] : null);
 
         // Цитати: mid → процитоване повідомлення (одним запитом по розмові)
         $quotedMids = $items->pluck('context.mid')->filter()->unique()->values();
@@ -178,11 +186,10 @@ class InboxController extends Controller
                     ];
                 })->values()->all(),
                 'context' => $ctx,
+                'sort_at' => ($m->sent_at ?? $m->created_at)?->getTimestamp() ?? 0,
                 'sent_at_human' => ($m->sent_at ?? $m->created_at)?->format('d.m H:i'),
             ];
         });
-
-        $conversation->update(['unread_count' => 0]);
 
         // Галочки на ОСТАННЬОМУ нашому повідомленні: прочитане клієнтом (синє) чи ні (сіре).
         $lastOut = $conversation->messages()->where('direction', 'out')->latest('id')->first();
@@ -222,7 +229,15 @@ class InboxController extends Controller
                 ] : null,
             ],
             'messages' => $messages,
+            'pagination' => $pagination,
         ]);
+    }
+
+    public function markRead(Request $request, InboxConversation $conversation, MessageHistory $history): JsonResponse
+    {
+        $data = $request->validate(['message_id' => ['required', 'integer', 'min:1']]);
+
+        return response()->json(['unread' => $history->markRead($conversation, (int) $data['message_id'])]);
     }
 
     /** PDF-квитанція з конкретного повідомлення в чаті. */
@@ -278,7 +293,6 @@ class InboxController extends Controller
             'last_message_at' => now(),
             'last_message_text' => mb_substr($data['text'], 0, 480),
             'last_message_direction' => 'out',
-            'unread_count' => 0,
         ]);
         $this->pauseAiAfterOperator($conversation);
 
@@ -374,14 +388,13 @@ class InboxController extends Controller
             'last_message_at' => now(),
             'last_message_text' => '[вкладення]',
             'last_message_direction' => 'out',
-            'unread_count' => 0,
         ]);
         $this->pauseAiAfterOperator($conversation);
 
         return response()->json(['ok' => true]);
     }
 
-    /** Кнопка «оновити»: очистити розмову й перезалити історію контакту з Meta з нуля. */
+    /** Доповнити локальну історію новими повідомленнями з Meta. */
     public function refresh(InboxConversation $conversation, MetaSyncService $sync)
     {
         $conversation->loadMissing(['connection', 'contact']);
@@ -389,7 +402,7 @@ class InboxController extends Controller
             return response()->json(['ok' => false, 'error' => 'Немає підключення або контакту'], 422);
         }
 
-        $imported = $sync->syncContactConversation($conversation->connection, $conversation->contact, 100, true);
+        $imported = $sync->syncContactConversation($conversation->connection, $conversation->contact);
         if ($imported === false) {
             return response()->json(['ok' => false, 'error' => 'Facebook не відповів — чат не чіпали, спробуйте ще раз'], 502);
         }
@@ -400,13 +413,16 @@ class InboxController extends Controller
     /** Очистити чат: видалити всі повідомлення розмови з бази. */
     public function clear(InboxConversation $conversation)
     {
-        $conversation->messages()->delete();
-        $conversation->update([
-            'last_message_at' => null,
-            'last_message_text' => null,
-            'last_message_direction' => null,
-            'unread_count' => 0,
-        ]);
+        DB::transaction(function () use ($conversation): void {
+            $conversation = InboxConversation::query()->lockForUpdate()->findOrFail($conversation->id);
+            $conversation->messages()->delete();
+            $conversation->update([
+                'last_message_at' => null,
+                'last_message_text' => null,
+                'last_message_direction' => null,
+                'unread_count' => 0,
+            ]);
+        });
 
         return response()->json(['ok' => true]);
     }
@@ -497,23 +513,30 @@ class InboxController extends Controller
         return response()->json(['ok' => true, 'customer_id' => $customer->id]);
     }
 
-    /** Після збереження замовлення: привʼязати клієнта і поставити статус чату «Замовлення». */
-    public function attachOrder(Request $request, InboxConversation $conversation)
+    /** Створити замовлення та привʼязати клієнта до вихідного діалогу однією транзакцією. */
+    public function storeOrder(StoreOrderRequest $request, InboxConversation $conversation, OrderService $orders): JsonResponse
     {
-        $data = $request->validate(['order_id' => ['required', 'integer', 'exists:orders,id']]);
-        $order = Order::find($data['order_id']);
-
-        $conversation->loadMissing('contact');
-        if ($order->customer_id && $conversation->contact) {
-            $conversation->contact->update(['customer_id' => $order->customer_id]);
+        $data = $request->validated();
+        if (PhoneNormalizer::normalize($data['customer']['phone'] ?? null) === null) {
+            throw ValidationException::withMessages(['customer.phone' => 'Вкажіть телефон клієнта.']);
         }
 
-        $statusId = ChatStatus::where('code', 'order')->value('id');
-        if ($statusId) {
-            $conversation->update(['chat_status_id' => $statusId]);
-        }
+        $order = DB::transaction(function () use ($conversation, $data, $request, $orders): Order {
+            $conversation = InboxConversation::query()->lockForUpdate()->findOrFail($conversation->id);
+            $contact = $conversation->contact()->lockForUpdate()->firstOrFail();
+            $data['order']['source'] = $conversation->channel === 'instagram' ? 'instagram' : 'facebook';
+            unset($data['order']['source_id']);
 
-        return response()->json(['ok' => true]);
+            $order = $orders->create($data, $request->user()->id);
+            $contact->update(['customer_id' => $order->customer_id]);
+            if ($statusId = ChatStatus::where('code', 'order')->value('id')) {
+                $conversation->update(['chat_status_id' => $statusId]);
+            }
+
+            return $order;
+        });
+
+        return response()->json(['data' => ['id' => $order->id]], 201);
     }
 
     /** Увімкнути/вимкнути AI-агента для цієї розмови. Увімкнення знімає липку паузу. */

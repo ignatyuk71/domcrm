@@ -170,6 +170,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/api/inbox/board', [InboxController::class, 'boardData'])->name('inbox.boardData');
         Route::get('/api/inbox/conversations', [InboxController::class, 'conversations'])->name('inbox.conversations');
         Route::get('/api/inbox/conversations/{conversation}/messages', [InboxController::class, 'messages'])->name('inbox.messages');
+        Route::post('/api/inbox/conversations/{conversation}/read', [InboxController::class, 'markRead'])->name('inbox.read');
         Route::get('/api/inbox/conversations/{conversation}/messages/{message}/receipts/{attachment}', [InboxController::class, 'receiptAttachment'])
             ->scopeBindings()->whereNumber(['conversation', 'message', 'attachment'])->name('inbox.receiptAttachment');
         Route::get('/api/inbox/conversations/{conversation}/preview', [InboxController::class, 'preview'])->name('inbox.preview');
@@ -191,7 +192,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/api/inbox/conversations/{conversation}/refresh', [InboxController::class, 'refresh'])->name('inbox.refresh');
         Route::get('/api/inbox/conversations/{conversation}/panel', [InboxController::class, 'panel'])->name('inbox.panel');
         Route::post('/api/inbox/conversations/{conversation}/attach-customer', [InboxController::class, 'attachCustomer'])->name('inbox.attachCustomer');
-        Route::post('/api/inbox/conversations/{conversation}/attach-order', [InboxController::class, 'attachOrder'])->name('inbox.attachOrder');
+        Route::post('/api/inbox/conversations/{conversation}/orders', [InboxController::class, 'storeOrder'])->name('inbox.orders.store');
         Route::post('/api/inbox/conversations/{conversation}/clear', [InboxController::class, 'clear'])->name('inbox.clear');
         Route::delete('/api/inbox/conversations/{conversation}', [InboxController::class, 'destroy'])->name('inbox.destroy');
     });

@@ -10,6 +10,7 @@ use App\Models\InboxConversation;
 use App\Models\InboxMessage;
 use App\Models\MetaConnection;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -317,27 +318,37 @@ class MetaWebhookProcessor
             ? Carbon::createFromTimestampMs((int) $event['timestamp'])->setTimezone(config('app.timezone'))
             : now();
 
-        $msg = InboxMessage::create([
-            'inbox_conversation_id' => $conversation->id,
-            'direction' => $isEcho ? 'out' : 'in',
-            'sender' => $isEcho ? ($isOurPrivateReply ? 'ai' : 'agent') : 'contact',
-            'external_message_id' => $mid,
-            'text' => $text,
-            'attachments' => $attachments ?: null,
-            'context' => $context,
-            'sent_at' => $sentAt,
-        ]);
+        [$msg, $conversation] = DB::transaction(function () use ($conversation, $isEcho, $isOurPrivateReply, $mid, $text, $attachments, $context, $sentAt): array {
+            $conversation = InboxConversation::query()->lockForUpdate()->findOrFail($conversation->id);
+            $msg = InboxMessage::create([
+                'inbox_conversation_id' => $conversation->id,
+                'direction' => $isEcho ? 'out' : 'in',
+                'sender' => $isEcho ? ($isOurPrivateReply ? 'ai' : 'agent') : 'contact',
+                'external_message_id' => $mid,
+                'text' => $text,
+                'attachments' => $attachments ?: null,
+                'context' => $context,
+                'sent_at' => $sentAt,
+            ]);
+
+            if (!$conversation->last_message_at || $sentAt->gte($conversation->last_message_at)) {
+                $conversation->update([
+                    'last_message_at' => $sentAt,
+                    'last_message_text' => $text ? mb_substr($text, 0, 480) : '[вкладення]',
+                    'last_message_direction' => $isEcho ? 'out' : 'in',
+                ]);
+            }
+            if (!$isEcho) {
+                $conversation->increment('unread_count');
+            }
+
+            return [$msg, $conversation];
+        });
 
         // Посилання Meta тимчасові → докачуємо медіа собі вже після відповіді вебхуку.
         if ($attachments) {
             \App\Jobs\PersistInboxAttachments::dispatchAfterResponse($msg->id);
         }
-
-        $conversation->update([
-            'last_message_at' => $sentAt,
-            'last_message_text' => $text ? mb_substr($text, 0, 480) : '[вкладення]',
-            'last_message_direction' => $isEcho ? 'out' : 'in',
-        ]);
 
         // Оператор відповів прямо у ФБ/IG (не через CRM і не наш бот) → липка пауза ШІ
         // + прибираємо прапор «потрібен IBAN» (працівник уже в розмові).
@@ -351,8 +362,6 @@ class MetaWebhookProcessor
         }
 
         if (!$isEcho) {
-            $conversation->increment('unread_count');
-
             if (app(\App\Services\Ai\Channels\ProviderPolicy::class)->selected() === 'gpt') {
                 app(\App\Services\Ai\Gpt\MessageBuffer::class)->received($msg);
                 // Поки оброблявся вебхук, попередній хід міг завершити заявку.

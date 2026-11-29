@@ -55,7 +55,7 @@ class InboxControllerTest extends TestCase
             ->assertJsonFragment(['store' => 'Test Page', 'contact_name' => 'Іван', 'unread' => 2]);
     }
 
-    public function test_opening_conversation_returns_messages_and_marks_read(): void
+    public function test_opening_conversation_returns_messages_and_explicit_acknowledgement_marks_read(): void
     {
         $conv = $this->conversationWithMessage();
 
@@ -65,6 +65,11 @@ class InboxControllerTest extends TestCase
             ->assertJsonPath('conversation.contact_name', 'Іван')
             ->assertJsonPath('messages.0.text', 'Привіт');
 
+        $this->assertSame(2, $conv->fresh()->unread_count);
+
+        $this->postJson(route('inbox.read', $conv), ['message_id' => $conv->messages()->value('id')])
+            ->assertOk()
+            ->assertJsonPath('unread', 0);
         $this->assertSame(0, (int) $conv->fresh()->unread_count);
     }
 

@@ -16,13 +16,22 @@ class InboxMessage extends Model
         'attachments',
         'context',
         'sent_at',
+        'operator_unread',
     ];
 
     protected $casts = [
         'attachments' => 'array',
         'context' => 'array',
         'sent_at' => 'datetime',
+        'operator_unread' => 'boolean',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $message): void {
+            $message->operator_unread ??= $message->direction === 'in';
+        });
+    }
 
     public function conversation(): BelongsTo
     {
