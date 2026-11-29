@@ -3,6 +3,7 @@
 namespace App\Services\Meta;
 
 use App\Models\MetaConnection;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -19,7 +20,7 @@ class MetaSendService
 
     /**
      * Надіслати текст контакту.
-     * @return array{ok: bool, message_id?: string|null, error?: string}
+     * @return array{ok: bool, message_id?: string|null, error?: string, retryable?: bool, retry_after_seconds?: int|null}
      */
     public function sendText(MetaConnection $conn, string $recipientId, string $text): array
     {
@@ -35,7 +36,7 @@ class MetaSendService
 
         if (!$r->successful()) {
             Log::warning('Meta send failed', ['page' => $conn->page_id, 'body' => $r->body()]);
-            return ['ok' => false, 'error' => $r->json('error.message') ?? 'Не вдалося надіслати'];
+            return $this->deliveryFailure($r, 'Не вдалося надіслати');
         }
 
         app(\App\Services\Ai\Channels\DispatchContext::class)->textSent($text);
@@ -68,7 +69,7 @@ class MetaSendService
 
     /**
      * Надіслати вкладення (image|file|video|audio) за публічним URL.
-     * @return array{ok: bool, message_id?: string|null, error?: string}
+     * @return array{ok: bool, message_id?: string|null, error?: string, retryable?: bool, retry_after_seconds?: int|null}
      */
     public function sendAttachment(MetaConnection $conn, string $recipientId, string $type, string $url): array
     {
@@ -84,10 +85,23 @@ class MetaSendService
 
         if (!$r->successful()) {
             Log::warning('Meta send attachment failed', ['page' => $conn->page_id, 'body' => $r->body()]);
-            return ['ok' => false, 'error' => $r->json('error.message') ?? 'Не вдалося надіслати файл'];
+            return $this->deliveryFailure($r, 'Не вдалося надіслати файл');
         }
 
         return ['ok' => true, 'message_id' => $r->json('message_id')];
+    }
+
+    private function deliveryFailure(Response $response, string $fallback): array
+    {
+        $retryAfter = filter_var($response->header('Retry-After'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+
+        return [
+            'ok' => false,
+            'error' => $response->json('error.message') ?? $fallback,
+            'retryable' => $response->serverError() || in_array($response->status(), [408, 429], true)
+                || $response->json('error.is_transient') === true,
+            'retry_after_seconds' => $retryAfter === false ? null : $retryAfter,
+        ];
     }
 
     /**

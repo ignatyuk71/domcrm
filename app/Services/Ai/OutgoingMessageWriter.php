@@ -19,14 +19,20 @@ class OutgoingMessageWriter
     /** Надіслати клієнту текст від імені бота + зберегти його в історії розмови. */
     public function sendBotMessage(InboxConversation $conversation, string $text): bool
     {
+        return (bool) ($this->sendBotMessageResult($conversation, $text)['ok'] ?? false);
+    }
+
+    /** GPT використовує результат доставки, щоб відрізняти тимчасові збої від відмови Meta. */
+    public function sendBotMessageResult(InboxConversation $conversation, string $text): array
+    {
         $conversation->loadMissing(['connection', 'contact']);
         if (!$conversation->connection || !$conversation->contact) {
-            return false;
+            return ['ok' => false];
         }
 
         $sent = $this->send->sendText($conversation->connection, $conversation->contact->external_id, $text);
         if (!($sent['ok'] ?? false)) {
-            return false;
+            return $sent;
         }
 
         $this->persistOutgoing([
@@ -43,7 +49,7 @@ class OutgoingMessageWriter
             'last_message_direction' => 'out',
         ]);
 
-        return true;
+        return $sent;
     }
 
     /**

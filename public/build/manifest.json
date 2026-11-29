@@ -80,7 +80,7 @@
     "isDynamicEntry": true
   },
   "resources/js/app.js": {
-    "file": "assets/app-B9VkKODr.js",
+    "file": "assets/app-CxWWRhgK.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true,
@@ -95,7 +95,9 @@
       "resources/js/crm/components/ui/PageToast.vue",
       "resources/js/aiSettings.js",
       "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/vue/dist/vue.runtime.esm-bundler.js",
-      "resources/js/crm/components/ui/PageToast.vue"
+      "resources/js/crm/components/ui/PageToast.vue",
+      "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/vue/dist/vue.runtime.esm-bundler.js",
+      "resources/js/crm/components/ui/GptAuthNotice.vue"
     ],
     "css": [
       "assets/app-BqmQ52fb.css"
@@ -113,6 +115,19 @@
     "imports": [
       "_Toast-COofD1NA.js",
       "_runtime-dom.esm-bundler-C3ESNDaL.js"
+    ]
+  },
+  "resources/js/crm/components/ui/GptAuthNotice.vue": {
+    "file": "assets/GptAuthNotice-DtyOn1z1.js",
+    "name": "GptAuthNotice",
+    "src": "resources/js/crm/components/ui/GptAuthNotice.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "_Toast-COofD1NA.js",
+      "_runtime-dom.esm-bundler-C3ESNDaL.js"
+    ],
+    "css": [
+      "assets/GptAuthNotice-Dz-86V4m.css"
     ]
   },
   "resources/js/crm/components/ui/PageToast.vue": {

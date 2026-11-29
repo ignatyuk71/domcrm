@@ -42,6 +42,10 @@
                     </main>
             </div>
         </div>
+        @if(auth()->user()?->isOwner())
+            <div data-gpt-auth-notice data-status-url="{{ route('settings.ai.gptAuthStatus') }}"
+                 data-settings-url="{{ route('settings.ai.index') }}#ai-gpt-key"></div>
+        @endif
         @stack('scripts')
     </body>
 </html>

@@ -3,10 +3,11 @@
 namespace App\Services\Ai\Channels;
 
 use App\Models\{AiChannelSetting, AiPhoto, AiSetting, ChatStatus, GptInboxReply, InboxConversation};
-use App\Services\Ai\Gpt\{CatalogAssistant, DeliveryImage, OrderTexts};
+use App\Services\Ai\Gpt\{CatalogAssistant, DeliveryImage, GptFailure, OrderTexts};
 use App\Services\Ai\Gpt\ConversationOpening;
 use App\Services\Ai\{AiAgentService, OutgoingMessageWriter};
 use App\Services\Meta\MetaSendService;
+use Illuminate\Http\Client\ConnectionException;
 
 /** Робочий GPT має власний стан оформлення та не викликає реалізацію Claude. */
 class GptInboxAgent
@@ -93,15 +94,20 @@ class GptInboxAgent
                 return ['status' => 'skipped_stale_late'];
             }
             app(DispatchContext::class)->assertCurrent();
-            if (isset($message['photo'])) {
-                $photo = AiPhoto::findOrFail($message['photo']);
-                $url = $this->images->url($photo);
-                $sent = $this->send->sendAttachment($conversation->connection, $conversation->contact->external_id, 'image', $url);
-                if (! ($sent['ok'] ?? false)) throw new \RuntimeException('Meta не надіслала фото; повтор продовжить відправлення.');
-                $this->writer->persistOutgoing(['inbox_conversation_id' => $conversation->id, 'direction' => 'out', 'sender' => 'ai',
-                    'external_message_id' => $sent['message_id'] ?? null, 'attachments' => [['type' => 'image', 'url' => $url, 'ai_photo_id' => $photo->id]], 'sent_at' => now()]);
-            } elseif (! $this->writer->sendBotMessage($conversation, $message['text'])) {
-                throw new \RuntimeException('Meta не надіслала текст; повтор продовжить відправлення.');
+            try {
+                if (isset($message['photo'])) {
+                    $photo = AiPhoto::findOrFail($message['photo']);
+                    $url = $this->images->url($photo);
+                    $sent = $this->send->sendAttachment($conversation->connection, $conversation->contact->external_id, 'image', $url);
+                    $this->requireDelivery($sent, 'Meta не надіслала фото.');
+                    $this->writer->persistOutgoing(['inbox_conversation_id' => $conversation->id, 'direction' => 'out', 'sender' => 'ai',
+                        'external_message_id' => $sent['message_id'] ?? null, 'attachments' => [['type' => 'image', 'url' => $url, 'ai_photo_id' => $photo->id]], 'sent_at' => now()]);
+                } else {
+                    $sent = $this->writer->sendBotMessageResult($conversation, $message['text']);
+                    $this->requireDelivery($sent, 'Meta не надіслала текст.');
+                }
+            } catch (ConnectionException) {
+                throw new GptFailure('Не вдалося з’єднатися з Meta для надсилання відповіді.', retryable: true);
             }
             $reply->update(['next_index' => $index + 1]);
             $this->saveDraft($conversation, $reply, $messages);
@@ -120,6 +126,14 @@ class GptInboxAgent
         $this->saveCheckout($conversation, $result['checkout']);
         $reply->update(['status' => 'sent']);
         return ['status' => 'replied', 'tokens_in' => $reply->tokens_in, 'tokens_out' => $reply->tokens_out];
+    }
+
+    private function requireDelivery(array $result, string $message): void
+    {
+        if (! ($result['ok'] ?? false)) {
+            throw new GptFailure($message, retryable: (bool) ($result['retryable'] ?? false),
+                retryAfterSeconds: $result['retry_after_seconds'] ?? null);
+        }
     }
 
     private function hasNewerMessage(InboxConversation $conversation, int $messageId): bool

@@ -217,7 +217,7 @@ class AiChannelsTest extends TestCase
             }
             return Http::response(['message_id' => 'concurrent-'.(++$sent)]);
         });
-        $this->assertSame('error', app(Dispatcher::class)->respond($conversation, $message->id)->status);
+        $this->assertSame('superseded', app(Dispatcher::class)->respond($conversation, $message->id)->status);
         $this->assertSame(2, $calls); $this->assertSame(1, $sent);
         $this->assertDatabaseHas('ai_runs', ['inbox_message_id' => $next->id, 'status' => 'replied']);
         $this->assertDatabaseHas('inbox_messages', ['sender' => 'ai', 'text' => 'Є 36/37, 38/39 та 40/41.']);
@@ -278,6 +278,7 @@ class AiChannelsTest extends TestCase
         });
         $this->assertSame('error', app(Dispatcher::class)->respond($conversation, $message->id)->status);
         $this->assertSame(1, GptInboxReply::first()->next_index);
+        $this->travel(61)->seconds();
         $this->assertSame('replied', app(Dispatcher::class)->respond($conversation->fresh(), $message->id)->status);
         $this->assertSame(['text', 'photo', 'photo'], $order);
         $this->assertSame(1, $conversation->messages()->where('text', 'Ведмедики — 380 грн.')->count());
@@ -382,6 +383,9 @@ class AiChannelsTest extends TestCase
         Http::fake(['api.openai.com/*' => Http::response($this->answer()), 'graph.facebook.com/*' => Http::sequence()->push(['error' => ['message' => 'Тимчасовий збій']], 500)->push(['message_id' => 'retry-mid'])]);
         $dispatcher = app(Dispatcher::class);
         $this->assertSame('error', $dispatcher->respond($conversation, $message->id)->status);
+        $dispatcher->respond($conversation->fresh(), $message->id);
+        Http::assertSentCount(2);
+        $this->travel(61)->seconds();
         $this->assertSame('replied', $dispatcher->respond($conversation->fresh(), $message->id)->status);
         $this->assertCount(1, Http::recorded(fn ($r) => str_contains($r->url(), 'api.openai.com')));
         $this->assertDatabaseCount('gpt_inbox_replies', 1);

@@ -25,7 +25,7 @@ class DispatchContext
         if (! $policy->enabled($operation['provider'])) throw new ProviderUnavailable('API агента вимкнено під час обробки.');
         $conversation = $operation['conversation_id'] ? InboxConversation::find($operation['conversation_id']) : null;
         if ($conversation && $operation['trigger_id'] && $conversation->messages()->where('id', '>', $operation['trigger_id'])->where('sender', '!=', 'ai')->exists()) {
-            throw new ProviderUnavailable('Нове повідомлення змінило контекст розмови.');
+            throw new ConversationSuperseded('Нове повідомлення змінило контекст розмови.');
         }
         if (($operation['conversation_id'] && (! $conversation || $conversation->ai_provider_version !== $operation['version']))
             || $policy->selected() !== $operation['provider']) {

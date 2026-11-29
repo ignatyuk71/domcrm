@@ -232,7 +232,7 @@ RULE;
             ->pluck('text')->contains(fn ($text) => preg_match('/(?:менеджер|оператор|людин|консультант|поверн|обмін|скарг|брак)/iu', (string) $text));
     }
 
-    private function unansweredAfterId(InboxConversation $conversation): int
+    public function unansweredAfterId(InboxConversation $conversation): int
     {
         $handled = AiRun::where('inbox_conversation_id', $conversation->id)
             ->whereIn('status', ['replied', 'replied_voice'])->max('inbox_message_id');

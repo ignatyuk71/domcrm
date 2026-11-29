@@ -25,7 +25,12 @@ const aiSettings = document.querySelector('[data-ai-settings]');
 if (aiSettings) {
     Promise.all([import('vue'), import('./crm/components/ui/PageToast.vue'), import('./aiSettings')]).then(([{ createApp }, { default: PageToast }, { initAiSettings }]) => {
         const instance = createApp(PageToast).mount(aiSettings.querySelector('[data-page-toast]'));
-        initAiSettings(aiSettings, notification => instance.showNotification(notification));
+        initAiSettings(aiSettings, notification => {
+            instance.showNotification(notification);
+            if (notification.context === 'save' && notification.type === 'success') {
+                window.dispatchEvent(new Event('gpt-auth-status-refresh'));
+            }
+        });
     });
 }
 
@@ -34,5 +39,15 @@ if (inboxToast) {
     Promise.all([import('vue'), import('./crm/components/ui/PageToast.vue')]).then(([{ createApp }, { default: PageToast }]) => {
         const instance = createApp(PageToast).mount(inboxToast);
         window.addEventListener('inbox-notification', event => instance.showNotification(event.detail));
+    });
+}
+
+const gptAuthNotice = document.querySelector('[data-gpt-auth-notice]');
+if (gptAuthNotice) {
+    Promise.all([import('vue'), import('./crm/components/ui/GptAuthNotice.vue')]).then(([{ createApp }, { default: GptAuthNotice }]) => {
+        createApp(GptAuthNotice, {
+            statusUrl: gptAuthNotice.dataset.statusUrl,
+            settingsUrl: gptAuthNotice.dataset.settingsUrl,
+        }).mount(gptAuthNotice);
     });
 }

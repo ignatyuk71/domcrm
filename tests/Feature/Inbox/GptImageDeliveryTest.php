@@ -85,6 +85,7 @@ class GptImageDeliveryTest extends TestCase
         $this->assertSame(1, GptInboxReply::firstOrFail()->next_index);
         $this->assertSame(1, $conversation->messages()->where('sender', 'ai')->count());
 
+        $this->travel(61)->seconds();
         $this->assertSame('replied', $dispatcher->respond($conversation->fresh(), $message->id)->status);
         $this->assertCount(5, $order);
         $this->assertSame($order[1], $order[2]);

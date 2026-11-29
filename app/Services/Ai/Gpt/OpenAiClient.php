@@ -2,7 +2,8 @@
 
 namespace App\Services\Ai\Gpt;
 
-use App\Services\Ai\Gpt\GptFailure;
+use App\Models\AiChannelSetting;
+use App\Services\Ai\Channels\{ConversationSuperseded, ProviderPolicy, ProviderUnavailable};
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -13,9 +14,11 @@ class OpenAiClient
     private function request(#[\SensitiveParameter] string $key, int $timeout): PendingRequest
     {
         try {
-            app(\App\Services\Ai\Channels\ProviderPolicy::class)->assertEnabled('gpt');
-        } catch (\App\Services\Ai\Channels\ProviderUnavailable $e) {
-            throw new GptFailure($e->getMessage());
+            app(ProviderPolicy::class)->assertEnabled('gpt');
+        } catch (ConversationSuperseded $e) {
+            throw $e;
+        } catch (ProviderUnavailable $e) {
+            throw new GptFailure($e->getMessage(), $e->getCode() ?: null, previous: $e);
         }
         // Ключ передаємо лише на фіксований домен OpenAI, без переходів за редиректами.
         return Http::baseUrl('https://api.openai.com/v1')->withToken($key)->acceptJson()
@@ -27,9 +30,9 @@ class OpenAiClient
         try {
             $response = $this->request($key, 15)->get('/models');
         } catch (ConnectionException) {
-            throw new GptFailure('Не вдалося з’єднатися з OpenAI. Перевірте з’єднання та повторіть перевірку.');
+            throw new GptFailure('Не вдалося з’єднатися з OpenAI. Перевірте з’єднання та повторіть перевірку.', retryable: true);
         }
-        $this->ensureSuccessful($response);
+        $this->ensureSuccessful($response, $key);
 
         return collect($response->json('data', []))->pluck('id')
             ->filter(fn ($id) => is_string($id) && str_starts_with($id, 'gpt-')
@@ -53,9 +56,9 @@ class OpenAiClient
                 'parallel_tool_calls' => false,
             ]);
         } catch (ConnectionException) {
-            throw new GptFailure('OpenAI не відповів вчасно. Повідомлення та фото збережені — можна повторити відповідь.');
+            throw new GptFailure('OpenAI не відповів вчасно. Повідомлення та фото збережені — можна повторити відповідь.', retryable: true);
         }
-        $this->ensureSuccessful($response);
+        $this->ensureSuccessful($response, $key);
 
         if ($response->json('status') !== 'completed') {
             throw new GptFailure('OpenAI не завершив відповідь. Спробуйте коротший запит або іншу модель та повторіть.');
@@ -86,20 +89,46 @@ class OpenAiClient
         return ['text' => trim($text), 'output' => $output, 'calls' => $calls, 'tokens_in' => (int) $response->json('usage.input_tokens', 0), 'tokens_out' => (int) $response->json('usage.output_tokens', 0)];
     }
 
-    private function ensureSuccessful(Response $response): void
+    private function ensureSuccessful(Response $response, #[\SensitiveParameter] string $key): void
     {
         if ($response->successful()) {
             return;
         }
 
-        // Не повертаємо сире тіло помилки: воно може містити ключ або текст запиту.
-        throw new GptFailure(match ($response->status()) {
-            401 => 'OpenAI відхилив API-ключ. Перевірте його в налаштуваннях.',
+        $status = $response->status();
+        if ($status === 401) {
+            $blocked = AiChannelSetting::recordGptAuthFailure($key);
+            throw new GptFailure($blocked
+                ? AiChannelSetting::GPT_AUTH_FAILURE_MESSAGE
+                : 'OpenAI відхилив ключ цього запиту (401). Налаштування підключення вже оновлено.', 401);
+        }
+
+        $insufficientQuota = $status === 429 && in_array('insufficient_quota', [
+            $response->json('error.code'), $response->json('error.type'),
+        ], true);
+        $retryable = $status === 408 || ($status === 429 && ! $insufficientQuota) || $response->serverError();
+
+        // У повідомленні використовуємо лише відомі причини без тіла відповіді OpenAI.
+        throw new GptFailure(match ($status) {
             403 => 'Ключ OpenAI не має доступу до цієї дії або моделі.',
             404 => 'Вибрана модель недоступна. Перевірте її назву та доступ для вашого ключа.',
-            429 => 'Досягнуто ліміту OpenAI або вичерпано баланс API. Перевірте квоту та повторіть пізніше.',
+            429 => $insufficientQuota
+                ? 'Вичерпано квоту OpenAI. Перевірте баланс API та налаштування проєкту.'
+                : 'Досягнуто ліміту запитів OpenAI. Спробуйте пізніше.',
             400, 422 => 'OpenAI не прийняв запит. Перевірте підтримку тексту й зображень вибраною моделлю.',
-            default => 'OpenAI тимчасово недоступний (HTTP '.$response->status().'). Повторіть спробу.',
-        });
+            default => 'Помилка запиту до OpenAI (HTTP '.$status.').',
+        }, $status, $retryable, $retryable ? $this->retryAfterSeconds($response) : null);
+    }
+
+    private function retryAfterSeconds(Response $response): ?int
+    {
+        $value = trim($response->header('Retry-After'));
+        if (ctype_digit($value)) {
+            return (int) $value;
+        }
+
+        $date = \DateTimeImmutable::createFromFormat(DATE_RFC7231, $value, new \DateTimeZone('UTC'));
+
+        return $date ? max(0, $date->getTimestamp() - now()->timestamp) : null;
     }
 }

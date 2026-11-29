@@ -11,6 +11,7 @@ use App\Http\Controllers\NovaPoshtaController;
 use App\Http\Controllers\OrderSourceController;
 use App\Http\Controllers\AiGalleryController;
 use App\Http\Controllers\AiSettingsController;
+use App\Http\Controllers\GptAuthNoticeController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\ChatStatusController;
 use App\Http\Controllers\ColorController;
@@ -353,6 +354,7 @@ Route::middleware('auth')->group(function () {
         // --- AI-АГЕНТ ---
         Route::get('/ai', [AiSettingsController::class, 'page'])->name('ai.index');
         Route::get('/ai/data', [AiSettingsController::class, 'data'])->name('ai.data');
+        Route::get('/ai/gpt-auth-status', GptAuthNoticeController::class)->name('ai.gptAuthStatus');
         Route::post('/ai/save', [AiSettingsController::class, 'save'])->name('ai.save');
         Route::post('/ai/test', [AiSettingsController::class, 'test'])->name('ai.test');
 
