@@ -1,12 +1,13 @@
 <x-app-layout>
     <style>
-        .ib-wrap { height: calc(100vh - 64px); overflow: hidden; background: #f3f4f8; font-size: 14px; }
+        .ib-wrap { --ib-navbar-height: 70px; --ib-viewport-height: 100vh; height: calc(var(--ib-viewport-height) - var(--ib-navbar-height)); overflow: hidden; background: #f3f4f8; font-size: 14px; }
+        @supports (height: 100dvh) { .ib-wrap { --ib-viewport-height: 100dvh; } }
         .ib-col { display: flex; flex-direction: column; min-height: 0; }
         .ib-list  { width: 25%; min-width: 280px; background: #fff; border-right: 1px solid #ecedf1; }
         .ib-thread{ width: 50%; background: #f3f4f8; }
         .ib-info  { width: 25%; min-width: 270px; background: #fff; border-left: 1px solid #ecedf1; }
-        @media (max-width: 1300px) { .ib-info { display: none !important; } .ib-list { width: 34%; } .ib-thread { width: 66%; } }
-        @media (max-width: 900px)  { .ib-list { width: 100%; } .ib-thread { display: none !important; } }
+        .ib-wrap .ib-mobile-back, .ib-wrap .ib-details-open, .ib-details-header { display: none; }
+        #info { min-height: 0; overflow-y: auto; }
 
         .ib-head { padding: 14px 16px 10px; border-bottom: 1px solid #f0f1f4; }
         .ib-title { font-weight: 800; font-size: 1.05rem; color: #0f172a; letter-spacing: -.3px; }
@@ -90,7 +91,8 @@
         .ib-convs { flex: 1; overflow-y: auto; }
         .ib-conv-more { display: flex; justify-content: center; padding: 12px 0 16px; color: #8a8d91; }
         .ib-st-badge { font-size: .64rem; font-weight: 700; padding: 2px 7px; border-radius: 999px; line-height: 1.25; white-space: nowrap; flex-shrink: 0; }
-        .ib-conv { display: flex; gap: 10px; padding: 9px 14px; cursor: pointer; position: relative; transition: background .12s; }
+        .ib-conv { display: flex; width: 100%; border: 0; background: transparent; text-align: start; gap: 10px; padding: 9px 14px; cursor: pointer; position: relative; transition: background .12s; }
+        .ib-conv:focus-visible { outline-offset: -2px; }
         .ib-conv:hover { background: #f7f8fa; }
         .ib-conv.active { background: #f1f2ff; }
         .ib-conv.active::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: linear-gradient(#6366f1,#8b5cf6); }
@@ -110,7 +112,7 @@
         .ib-dot { width: 8px; height: 8px; border-radius: 50%; background: #2563eb; flex-shrink: 0; align-self: center; }
 
         .ib-thead { padding: 10px 18px; background: #fff; border-bottom: 1px solid #ecedf1; }
-        .ib-th-name { font-weight: 700; font-size: 1.02rem; color: #050505; line-height: 1.25; }
+        .ib-th-name { font-weight: 700; font-size: 1.02rem; color: #050505; line-height: 1.25; overflow-wrap: anywhere; }
         .ib-th-store { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; background: #f0f2f5; border-radius: 999px; padding: 2px 10px 2px 3px; font-size: .76rem; font-weight: 600; color: #050505; max-width: 100%; }
         .ib-th-store img { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; display: block; flex-shrink: 0; }
         .ib-th-store i { font-size: .85rem; color: #65676b; margin-left: 5px; }
@@ -289,12 +291,64 @@
 
         .ib-empty { margin: auto; text-align: center; color: #94a3b8; padding: 24px; }
         .ib-empty i { font-size: 2.4rem; opacity: .35; }
+
+        @media (max-width: 1300px) {
+            .ib-list { width: 34%; }
+            .ib-thread, .ib-info { width: 66%; min-width: 0; }
+            .ib-wrap:not([data-inbox-view="details"]) .ib-info,
+            .ib-wrap[data-inbox-view="details"] .ib-thread { display: none; }
+            .ib-wrap .ib-details-open { display: inline-flex; }
+            .ib-details-header { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 8px 12px; border-bottom: 1px solid #ecedf1; }
+        }
+
+        @media (max-width: 991.98px) {
+            .ib-list, .ib-thread, .ib-info { width: 100%; min-width: 0; border-inline: 0; }
+            .ib-wrap[data-inbox-view="list"] .ib-thread,
+            .ib-wrap:not([data-inbox-view="list"]) .ib-list { display: none; }
+            .ib-wrap .ib-mobile-back { display: inline-flex; }
+            .ib-convs, .ib-msgs, #info { overscroll-behavior-y: contain; }
+            .ib-filters { flex-wrap: wrap; }
+            .ib-thead { padding: 8px 10px; flex-shrink: 0; }
+            .ib-thread-heading { display: grid !important; grid-template-columns: minmax(0, 1fr) auto; }
+            .ib-thread-actions { display: contents !important; }
+            .ib-thread-status { grid-area: 2 / 1 / 3 / 3; justify-content: flex-end; }
+            .ib-thread-tools { grid-area: 1 / 2; }
+            .ib-thread-identity .ib-av .circle { width: 36px !important; height: 36px !important; }
+            .ib-th-name { font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .ib-th-store { margin-top: 0; }
+            .ib-status-sel { padding-inline-end: 16px; text-overflow: ellipsis; }
+            .ib-thbtn, .ib-tool { width: 44px; height: 44px; }
+            .ib-th-pop { top: 48px; }
+            .ib-msgs { min-height: 0; padding: 12px; }
+            .ib-bub, .ib-ctx { max-width: 85%; }
+            .ib-bub.media :is(img, audio, video) { max-width: 100% !important; }
+            .ib-composer { flex-shrink: 0; padding: 6px 8px max(6px, env(safe-area-inset-bottom)); }
+            .ib-attach-preview { max-height: 100px; overflow-y: auto; padding: 8px 6px; }
+            .ib-box { flex-wrap: wrap; gap: 0; padding: 4px 8px; }
+            .ib-box-av { display: none; }
+            .ib-box textarea { flex: 1 0 100%; min-width: 0; min-height: 44px; max-height: clamp(44px, calc(var(--ib-viewport-height) / 4), 120px); }
+            .ib-box-tools { margin-inline-start: auto; gap: 2px; }
+            .ib-pop { max-width: calc(100% - 16px); right: 8px; }
+            .ib-tpl { max-width: calc(100vw - 36px); }
+            .ib-emoji-grid { max-width: 100%; }
+            .ib-modal { padding: 10px; }
+            .ib-modal-card { max-height: 90dvh; }
+            .ib-prod-grid, .ib-mgrid { grid-template-columns: repeat(auto-fill, minmax(85px, 1fr)); }
+            #info .form-control, #info .form-select { font-size: 1rem; }
+
+            @supports selector(:has(*)) {
+                .min-vh-100:has(#inbox-workspace) { min-height: 0 !important; }
+                .min-vh-100:has(#inbox-workspace:not([data-inbox-view="list"])) .navbar-static { display: none; }
+                #inbox-workspace:not([data-inbox-view="list"]) { --ib-navbar-height: 0px; }
+            }
+        }
+
         ::-webkit-scrollbar { width: 8px; }
         ::-webkit-scrollbar-thumb { background: #d8dae2; border-radius: 8px; }
     </style>
 
     @if (($brokenConnections ?? collect())->isNotEmpty())
-        {{-- Оверлей, а не в потоці: .ib-wrap має фіксовану висоту 100vh-64px --}}
+        {{-- Сповіщення поверх чату, щоб його висота не впливала на переписку. --}}
         <div class="alert alert-danger alert-dismissible d-flex align-items-start gap-2 shadow"
              style="position:fixed; top:74px; left:50%; transform:translateX(-50%); z-index:1055; max-width:640px; width:calc(100% - 32px); border-radius:12px;">
             <i class="bi bi-exclamation-triangle-fill mt-1"></i>
@@ -309,12 +363,12 @@
         </div>
     @endif
 
-    <div class="ib-wrap d-flex">
+    <div class="ib-wrap d-flex" id="inbox-workspace" data-inbox-view="list">
 
         {{-- 25% --}}
         <div class="ib-col ib-list">
             <div class="ib-head d-flex align-items-center justify-content-between">
-                <span class="ib-title"><i class="bi bi-chat-dots-fill text-primary me-1"></i>Чат</span>
+                <h1 class="ib-title m-0" id="inbox-list-heading" tabindex="-1"><i class="bi bi-chat-dots-fill text-primary me-1" aria-hidden="true"></i>Чат</h1>
                 <div class="d-flex gap-2">
                     <button onclick="syncHistory(this)" class="ib-iconbtn" title="Імпортувати історію"><i class="bi bi-cloud-arrow-down"></i></button>
                     <button onclick="loadConversations()" class="ib-iconbtn" title="Оновити"><i class="bi bi-arrow-clockwise"></i></button>
@@ -364,7 +418,7 @@
                     <div id="attach-preview" class="ib-attach-preview d-none"></div>
                     <form id="reply-form" class="ib-box">
                         <span class="ib-box-av" id="composer-av"><i class="bi bi-shop"></i></span>
-                        <textarea id="reply-input" rows="1" placeholder="Відповідь у Messenger…"></textarea>
+                        <textarea id="reply-input" rows="1" aria-label="Повідомлення" placeholder="Відповідь у Messenger…"></textarea>
                         <div class="ib-box-tools">
                             <button type="button" class="ib-tool" title="Галерея зображень" onclick="openGalleryModal()"><i class="bi bi-bag"></i></button>
                             <button type="button" class="ib-tool" title="Фото / файл" onclick="chooseReplyFiles()"><i class="bi bi-paperclip"></i></button>
@@ -380,9 +434,13 @@
         </div>
 
         {{-- 25% --}}
-        <div class="ib-col ib-info">
+        <div class="ib-col ib-info" id="inbox-details-panel">
+            <div class="ib-details-header">
+                <button type="button" id="inbox-details-back" class="ib-thbtn" aria-label="Назад до переписки"><i class="bi bi-arrow-left" aria-hidden="true"></i></button>
+                <h2 class="ib-title m-0">Клієнт і замовлення</h2>
+            </div>
             <div id="info-empty" class="ib-empty m-auto"><i class="bi bi-person-circle d-block mb-2"></i>Інформація про контакт</div>
-            <div id="info" class="d-none" style="overflow-y:auto"></div>
+            <div id="info" class="d-none"></div>
         </div>
     </div>
 
@@ -393,6 +451,9 @@
             window.dispatchEvent(new CustomEvent('inbox-notification', { detail: { type, context, title: 'AI-агент', messages: [message] } }));
         }
         const CSRF = document.querySelector('meta[name="csrf-token"]').content;
+        const inboxWorkspace = document.getElementById('inbox-workspace');
+        const inboxMobile = window.matchMedia('(max-width: 991.98px)');
+        const inboxCompact = window.matchMedia('(max-width: 1300px)');
         let activeId = null, allConvs = [], filter = 'all', search = '', tplItems = [], tplLoaded = false;
         let conversationLoad = null;
         let threadHistory = null;
@@ -417,6 +478,38 @@
                 region.setAttribute('aria-busy', String(switching));
             }
             updateComposer();
+        }
+
+        function setInboxView(view) {
+            inboxWorkspace.dataset.inboxView = view;
+            document.getElementById('inbox-details-open')?.setAttribute('aria-expanded', String(view === 'details'));
+            if (view === 'thread') return;
+            for (const id of ['th-menu', 'emoji-pop', 'tpl-pop']) document.getElementById(id)?.classList.add('d-none');
+        }
+
+        function inboxConversationRow(id) {
+            return inboxWorkspace.querySelector(`[data-inbox-conversation-id="${id}"]`);
+        }
+
+        function returnToInboxList() {
+            if (switchingConversation()) {
+                conversationLoad = null;
+                updateConversationLoading();
+            }
+            setInboxView('list');
+            (inboxConversationRow(activeId) ?? document.getElementById('inbox-list-heading')).focus({ preventScroll: true });
+        }
+
+        function updateInboxViewport() {
+            const viewport = window.visualViewport;
+            if (!inboxMobile.matches || !viewport || viewport.scale !== 1) {
+                inboxWorkspace.style.removeProperty('--ib-viewport-height');
+                return;
+            }
+            const followLatest = inboxWorkspace.dataset.inboxView === 'thread'
+                && threadMessagesBox.scrollHeight - threadMessagesBox.scrollTop - threadMessagesBox.clientHeight < 120;
+            inboxWorkspace.style.setProperty('--ib-viewport-height', `${Math.floor(viewport.height)}px`);
+            if (followLatest) threadMessagesBox.scrollTop = threadMessagesBox.scrollHeight;
         }
 
         const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
@@ -463,6 +556,7 @@
 
         function renderConvList() {
             const el = document.getElementById('conv-list');
+            const focusedId = document.activeElement?.dataset.inboxConversationId;
             let items = allConvs;
             if (filter !== 'all') items = items.filter(c => c.channel === filter);
             if (search) items = items.filter(c => (c.contact_name || '').toLowerCase().includes(search));
@@ -473,21 +567,22 @@
                     ? `<span class="ib-st-badge" style="background:${esc(st.color)}1f;color:${esc(st.color)}">${esc(st.name)}</span>`
                     : '';
                 return `
-                <div class="ib-conv ${c.id === activeId ? 'active' : ''} ${c.unread > 0 ? 'unread' : ''}" onclick="openConversation(${c.id})">
+                <button type="button" class="ib-conv ${c.id === activeId ? 'active' : ''} ${c.unread > 0 ? 'unread' : ''}" data-inbox-conversation-id="${c.id}">
                     ${avatar(c.contact_name, c.avatar, c.channel, 48)}
-                    <div class="meta">
-                        <div class="d-flex align-items-center gap-1">
+                    <span class="meta">
+                        <span class="d-flex align-items-center gap-1">
                             <span class="nm text-truncate">${esc(c.contact_name)}</span>
                             ${badge}
                             <span class="ib-time ms-auto">${esc(c.last_at_human || '')}</span>
-                        </div>
-                        <div class="pv text-truncate">${c.last_direction === 'out' ? 'Ви: ' : ''}${esc(c.last_text || '')}</div>
-                        <div class="store text-truncate">${esc(c.store)}</div>
-                    </div>
+                        </span>
+                        <span class="pv d-block text-truncate">${c.last_direction === 'out' ? 'Ви: ' : ''}${esc(c.last_text || '')}</span>
+                        <span class="store d-block text-truncate">${esc(c.store)}</span>
+                    </span>
                     ${c.unread > 0 ? '<span class="ib-dot"></span>' : ''}
-                </div>`;
+                </button>`;
             }).join('')
                 + (convsLoadingMore ? '<div class="ib-conv-more"><span class="spinner-border spinner-border-sm"></span></div>' : '');
+            if (focusedId) inboxConversationRow(focusedId)?.focus({ preventScroll: true });
         }
 
         function setFilter(f, btn) {
@@ -570,13 +665,16 @@
             document.getElementById('thread-empty').classList.remove('d-none');
             document.getElementById('info')?.classList.add('d-none');
             document.getElementById('info-empty')?.classList.remove('d-none');
+            if (inboxMobile.matches) returnToInboxList();
+            else setInboxView('list');
             loadConversations();
         }
 
-        async function openConversation(id) {
+        async function openConversation(id, { showView = false } = {}) {
             if (!Number.isSafeInteger(id) || id < 1) return;
             const request = { id };
             conversationLoad = request;
+            let opened = false;
             if (switchingConversation()) {
                 closeGalleryModal();
                 closeProductModal();
@@ -597,7 +695,9 @@
                     mergeThreadMessages(threadHistory, data.messages, { knownOnly: true });
                     threadHistory.mediaChecks = needsMediaRefresh(data.messages) ? MEDIA_RECHECK_LIMIT : 0;
                 }
+                if (showView) setInboxView('thread');
                 renderConversation(data, startHistory);
+                opened = true;
                 void acknowledgeVisibleMessages();
                 if (!startHistory && data.pagination?.after > threadHistory.after) void pollThreadMessages();
             } catch (e) {
@@ -606,6 +706,9 @@
                 if (request === conversationLoad) {
                     conversationLoad = null;
                     updateConversationLoading();
+                    if (opened && showView && inboxMobile.matches) {
+                        document.getElementById('inbox-mobile-back').focus({ preventScroll: true });
+                    }
                 }
             }
         }
@@ -619,30 +722,39 @@
             const curSt = chatStatuses.find(s => s.id === c.chat_status_id);
             const stOpts = '<option value="">— без статусу —</option>'
                 + chatStatuses.map(s => `<option value="${s.id}" ${c.chat_status_id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-            document.getElementById('thread-header').innerHTML = `
-                <div class="d-flex align-items-center justify-content-between gap-2">
-                    <div class="d-flex align-items-center gap-2" style="min-width:0">
+            const header = document.getElementById('thread-header');
+            const focusedId = header.contains(document.activeElement) ? document.activeElement.id : '';
+            header.innerHTML = `
+                <div class="ib-thread-heading d-flex align-items-center justify-content-between gap-2">
+                    <div class="ib-thread-identity d-flex align-items-center gap-2" style="min-width:0">
+                        <button type="button" id="inbox-mobile-back" class="ib-thbtn ib-mobile-back" aria-label="Назад до списку розмов"><i class="bi bi-arrow-left" aria-hidden="true"></i></button>
                         ${avatar(c.contact_name, c.avatar, c.channel, 44)}
                         <div class="ms-1" style="min-width:0">
                             <div class="ib-th-name">${esc(c.contact_name)}</div>
                             <div class="ib-th-store">${c.conn_id ? `<img src="/inbox/page-avatar/${c.conn_id}" onerror="this.remove()">` : '<i class="bi bi-shop"></i>'}<span>${esc(c.store)}</span></div>
                         </div>
                     </div>
-                    <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                        <div class="ib-status-wrap" style="--st:${curSt?.color || '#adb5bd'}">
-                            <span class="ib-status-dot"></span>
-                            <select class="ib-status-sel" onchange="setChatStatus(this.value)">${stOpts}</select>
+                    <div class="ib-thread-actions d-flex align-items-center gap-2 flex-shrink-0">
+                        <div class="ib-thread-status d-flex align-items-center gap-2">
+                            <div class="ib-status-wrap" style="--st:${curSt?.color || '#adb5bd'}">
+                                <span class="ib-status-dot"></span>
+                                <select class="ib-status-sel" aria-label="Статус діалогу" onchange="setChatStatus(this.value)">${stOpts}</select>
+                            </div>
+                            <button type="button" class="ib-thbtn" onclick="refreshConversation(this)" title="Підтягнути історію з Facebook"><i class="bi bi-arrow-clockwise"></i></button>
                         </div>
-                        <button type="button" class="ib-thbtn" onclick="refreshConversation(this)" title="Підтягнути історію з Facebook"><i class="bi bi-arrow-clockwise"></i></button>
-                        <div class="position-relative">
-                            <button type="button" class="ib-thbtn" onclick="toggleThreadMenu(event)" title="Дії"><i class="bi bi-three-dots"></i></button>
-                            <div id="th-menu" class="ib-th-pop d-none">
-                                <button type="button" onclick="clearChat()"><i class="bi bi-eraser me-2"></i>Очистити чат</button>
-                                <button type="button" class="danger" onclick="deleteChat()"><i class="bi bi-trash me-2"></i>Видалити чат</button>
+                        <div class="ib-thread-tools d-flex align-items-center gap-2">
+                            <button type="button" id="inbox-details-open" class="ib-thbtn ib-details-open" title="Клієнт і замовлення" aria-label="Клієнт і замовлення" aria-controls="inbox-details-panel" aria-expanded="${inboxWorkspace.dataset.inboxView === 'details'}"><i class="bi bi-person-lines-fill" aria-hidden="true"></i></button>
+                            <div class="position-relative">
+                                <button type="button" class="ib-thbtn" onclick="toggleThreadMenu(event)" title="Дії"><i class="bi bi-three-dots"></i></button>
+                                <div id="th-menu" class="ib-th-pop d-none">
+                                    <button type="button" onclick="clearChat()"><i class="bi bi-eraser me-2"></i>Очистити чат</button>
+                                    <button type="button" class="danger" onclick="deleteChat()"><i class="bi bi-trash me-2"></i>Видалити чат</button>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>`;
+            if (focusedId && inboxWorkspace.dataset.inboxView === 'thread') document.getElementById(focusedId)?.focus({ preventScroll: true });
             document.getElementById('reply-input').placeholder = 'Відповідь у ' + chLabel(c.channel) + '…';
             const av = document.getElementById('composer-av');
             av.innerHTML = '<i class="bi bi-shop"></i>';
@@ -1541,6 +1653,8 @@
         }
 
         function isThreadVisible(history) {
+            const view = inboxWorkspace.dataset.inboxView;
+            if ((inboxMobile.matches && view !== 'thread') || (inboxCompact.matches && view === 'details')) return false;
             return isThreadCurrent(history) && ibTab === 'msgs' && !document.hidden && threadMessagesBox.clientHeight > 0;
         }
 
@@ -2153,7 +2267,7 @@
                 }
                 if (conversationId) {
                     setTab('msgs');
-                    await openConversation(conversationId);
+                    await openConversation(conversationId, { showView: true });
                 } else {
                     commentNotify('info', 'Діалог ще створюється. Спробуйте відкрити його трохи пізніше.', 'open-' + id);
                 }
@@ -2332,9 +2446,33 @@
             return false;
         }
 
+        inboxWorkspace.addEventListener('click', (event) => {
+            const button = event.target.closest('button');
+            if (!button) return;
+            if (button.dataset.inboxConversationId) {
+                void openConversation(Number(button.dataset.inboxConversationId), { showView: true });
+            } else if (button.id === 'inbox-mobile-back' && inboxMobile.matches) {
+                returnToInboxList();
+            } else if (button.id === 'inbox-details-open' && inboxCompact.matches && isOpenConversation(activeId)) {
+                setInboxView('details');
+                document.getElementById('inbox-details-back').focus({ preventScroll: true });
+            } else if (button.id === 'inbox-details-back' && inboxCompact.matches) {
+                setInboxView('thread');
+                autoGrow();
+                document.getElementById('inbox-details-open')?.focus({ preventScroll: true });
+                void acknowledgeVisibleMessages();
+            }
+        });
+        inboxMobile.addEventListener('change', updateInboxViewport);
+        inboxCompact.addEventListener('change', () => {
+            if (!inboxCompact.matches && inboxWorkspace.dataset.inboxView === 'details') setInboxView('thread');
+        });
+        window.visualViewport?.addEventListener('resize', updateInboxViewport);
+        updateInboxViewport();
+
         loadChatStatuses().then(loadConversations).then(() => {
             const cid = new URLSearchParams(location.search).get('conv');
-            if (cid) openConversation(parseInt(cid, 10));
+            if (cid && activeId === null && conversationLoad === null) openConversation(parseInt(cid, 10), { showView: true });
         });
         loadComments();
         threadLoadOlder.addEventListener('click', loadOlderMessages);

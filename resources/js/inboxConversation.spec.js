@@ -17,8 +17,10 @@ const script = view.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/\{\{\s*route\('([^']+)'\)\s*\}\}/g, (_, name) => routes[name] ?? `/${name}`);
 
 const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
-const chat = (id, messages = [], { before = null, after = Math.max(0, ...messages.map(item => item.id)), hasOlder = before !== null, hasNewer = false } = {}) => response({
-    conversation: { id, contact_name: `Клієнт ${id}`, channel: 'facebook' },
+const chat = (id, messages = [], {
+    before = null, after = Math.max(0, ...messages.map(item => item.id)), hasOlder = before !== null, hasNewer = false, status = null,
+} = {}) => response({
+    conversation: { id, contact_name: `Клієнт ${id}`, channel: 'facebook', chat_status_id: status },
     messages,
     pagination: { before, has_more: hasOlder, after, has_newer: hasNewer },
 });
@@ -112,8 +114,25 @@ function visibleDocument() {
     };
 }
 
+const inboxView = () => el('inbox-workspace').dataset.inboxView;
+const conversationButton = id => document.querySelector(`[data-inbox-conversation-id="${id}"]`);
+
+async function loadMobileInbox() {
+    browser.happyDOM.setViewport({ width: 390, height: 844 });
+    fetchMock.mockImplementation(async url => {
+        if (url.startsWith('/api/inbox/conversations?')) {
+            const data = [1, 2].map(id => ({ id, contact_name: `Клієнт ${id}`, channel: 'facebook', chat_status_id: 1 }));
+            return response({ data, has_more: false });
+        }
+        const messages = url.match(/^\/api\/inbox\/conversations\/(\d+)\/messages$/);
+        if (messages) return chat(Number(messages[1]), [], { status: 1 });
+        return defaultResponse(url);
+    });
+    await page.loadConversations();
+}
+
 beforeEach(() => {
-    browser = new Window({ url: 'http://localhost/inbox' });
+    browser = new Window({ url: 'http://localhost/inbox', width: 1440, height: 900 });
     document = browser.document;
     document.head.innerHTML = '<meta name="csrf-token" content="test">';
     document.body.innerHTML = markup.replace(/\{\{--[\s\S]*?--\}\}/g, '');
@@ -130,6 +149,57 @@ beforeEach(() => {
 });
 
 afterEach(async () => { await browser.close(); vi.restoreAllMocks(); });
+
+it('на телефоні відкриває діалог зі списку та відновлює його чернетку після повернення', async () => {
+    await loadMobileInbox();
+    expect(inboxView()).toBe('list');
+
+    conversationButton(1).click();
+    await vi.waitFor(() => expect(el('thread-header').textContent).toContain('Клієнт 1'));
+    expect(inboxView()).toBe('thread');
+    expect(document.activeElement).toBe(el('inbox-mobile-back'));
+    typeDraft('Чернетка з телефону');
+
+    el('inbox-mobile-back').click();
+    expect(inboxView()).toBe('list');
+    expect(document.activeElement).toBe(conversationButton(1));
+
+    await page.openConversation(1);
+    expect(inboxView()).toBe('list');
+    expect(document.activeElement).toBe(conversationButton(1));
+
+    conversationButton(2).click();
+    await vi.waitFor(() => expect(el('thread-header').textContent).toContain('Клієнт 2'));
+    expect(el('reply-input').value).toBe('');
+
+    el('inbox-mobile-back').click();
+    conversationButton(1).click();
+    await vi.waitFor(() => expect(el('reply-input').value).toBe('Чернетка з телефону'));
+    expect(inboxView()).toBe('thread');
+    expect(document.querySelector('.ib-status-sel').value).toBe('1');
+    expect(posts()).toEqual([]);
+});
+
+it('на телефоні відкриває діалог за посиланням і повертає фокус після перегляду деталей', async () => {
+    browser.happyDOM.setURL('http://localhost/inbox?conv=1');
+    await loadMobileInbox();
+    await vi.waitFor(() => expect(el('info').textContent).toContain('0500000001'));
+    expect(inboxView()).toBe('thread');
+    typeDraft('Залишити після перегляду деталей');
+
+    el('inbox-details-open').click();
+    expect(inboxView()).toBe('details');
+    expect(el('inbox-details-open').getAttribute('aria-expanded')).toBe('true');
+    expect(el('info').textContent).toContain('Додати замовлення');
+    expect(document.activeElement).toBe(el('inbox-details-back'));
+
+    el('inbox-details-back').click();
+    expect(inboxView()).toBe('thread');
+    expect(el('inbox-details-open').getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(el('inbox-details-open'));
+    expect(el('reply-input').value).toBe('Залишити після перегляду деталей');
+    expect(posts()).toEqual([]);
+});
 
 it('зберігає окремі текстові чернетки та вкладення для кожного діалогу', async () => {
     await page.openConversation(1);
