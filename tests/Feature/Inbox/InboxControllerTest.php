@@ -80,12 +80,17 @@ class InboxControllerTest extends TestCase
         ]);
         $conv = $this->conversationWithMessage();
 
-        $this->actingAs($this->operator())
+        $response = $this->actingAs($this->operator())
             ->postJson("/api/inbox/conversations/{$conv->id}/send", ['text' => 'Дякую за звернення'])
             ->assertOk()
             ->assertJsonPath('ok', true)
             ->assertJsonPath('message.direction', 'out');
 
+        $message = $conv->messages()->where('external_message_id', 'mid_out_1')->firstOrFail();
+        $response->assertJsonPath('message.id', $message->id)
+            ->assertJsonPath('message.context', null)
+            ->assertJsonPath('message.sort_at', $message->sent_at->getTimestamp())
+            ->assertJsonPath('message.sent_at_human', $message->sent_at->format('d.m H:i'));
         $this->assertDatabaseHas('inbox_messages', [
             'inbox_conversation_id' => $conv->id,
             'direction' => 'out',
@@ -94,6 +99,34 @@ class InboxControllerTest extends TestCase
         ]);
 
         Http::assertSent(fn ($req) => str_contains($req->url(), '/PAGE1/messages'));
+    }
+
+    public function test_send_confirms_an_echo_already_saved_by_meta(): void
+    {
+        $conv = $this->conversationWithMessage();
+        $sentAt = $conv->last_message_at->copy()->subMinute();
+        Http::fake([
+            'graph.facebook.com/*' => function () use ($conv, $sentAt) {
+                $conv->messages()->create([
+                    'direction' => 'out', 'sender' => 'agent', 'external_message_id' => 'mid_echo',
+                    'text' => 'Репліка оператора', 'sent_at' => $sentAt,
+                ]);
+
+                return Http::response(['message_id' => 'mid_echo']);
+            },
+        ]);
+
+        $response = $this->actingAs($this->operator())
+            ->postJson("/api/inbox/conversations/{$conv->id}/send", ['text' => 'Репліка оператора'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('message.sort_at', $sentAt->getTimestamp())
+            ->assertJsonPath('message.sent_at_human', $sentAt->format('d.m H:i'));
+
+        $message = $conv->messages()->where('direction', 'out')->sole();
+        $response->assertJsonPath('message.id', $message->id);
+        $this->assertSame('Привіт', $conv->fresh()->last_message_text);
+        Http::assertSentCount(1);
     }
 
     public function test_send_requires_text(): void

@@ -28,6 +28,8 @@ const message = (id, text = `Повідомлення №${id}`) => ({
     id, text, direction: 'in', sender: 'contact', attachments: [], context: null,
     sort_at: Date.UTC(2026, 10, 29, 10, 0, id) / 1000,
 });
+const outgoing = (id, text) => ({ ...message(id, text), direction: 'out', sender: 'agent', sent_at_human: '29.11 10:00' });
+const sent = message => response({ ok: true, message });
 const panel = id => response({ customer: { first_name: 'Ім’я', last_name: 'Прізвище', phone: `050000000${id}` }, orders: [] });
 const product = { id: 11, title: 'Тестовий товар', sale_price: '250.00', variants: [] };
 const el = id => document.getElementById(id);
@@ -42,6 +44,10 @@ function deferred() {
 function typeDraft(text) {
     el('reply-input').value = text;
     el('reply-input').dispatchEvent(new browser.Event('input', { bubbles: true }));
+}
+
+function submitReply() {
+    el('reply-form').dispatchEvent(new browser.Event('submit', { cancelable: true }));
 }
 
 function attachment(name) {
@@ -279,6 +285,166 @@ it('пізнє оновлення історії першого діалогу �
     expect(el('reply-input').value).toBe('Друга чернетка');
     await page.openConversation(1);
     expect(el('reply-input').value).toBe('Перша чернетка');
+});
+
+it('залишає надто довге повідомлення в полі, щоб його можна було скоротити', async () => {
+    await page.openConversation(1);
+    const notification = vi.fn();
+    browser.addEventListener('inbox-notification', notification);
+    const text = '🙂'.repeat(2001);
+    typeDraft(text);
+    el('reply-form').dispatchEvent(new browser.Event('submit', { cancelable: true }));
+
+    expect(posts()).toEqual([]);
+    expect(el('reply-input').value).toBe(text);
+    expect(el('reply-input').disabled).toBe(false);
+    expect(notification.mock.calls[0][0].detail.messages[0]).toContain('2000');
+});
+
+it('одразу переносить текст у переписку, надсилає репліки послідовно і не пропускає вхідну', async () => {
+    threadLayout();
+    const first = deferred();
+    const second = deferred();
+    const history = deferred();
+    const firstSent = outgoing(12, 'Перша репліка');
+    const secondSent = outgoing(13, 'Друга репліка');
+    fetchMock.mockImplementation(async (url, options) => {
+        if (url.endsWith('/1/send')) return JSON.parse(options.body).text === firstSent.text ? first.promise : second.promise;
+        if (url.endsWith('/1/messages')) return chat(1, [message(10)]);
+        if (url.endsWith('/1/messages?after=10')) return history.promise;
+        if (url.endsWith('/1/messages?after=13')) return chat(1, [], { after: 13 });
+        return defaultResponse(url);
+    });
+
+    await page.openConversation(1);
+    typeDraft(firstSent.text);
+    submitReply();
+    expect(el('reply-input').value).toBe('');
+    expect(el('reply-input').disabled).toBe(false);
+    expect(el('send-btn').querySelector('.spinner-border')).toBeNull();
+    expect(document.querySelector('[data-opt]').textContent).toContain(firstSent.text);
+    expect(document.querySelector('[data-opt]').textContent).toContain('Надсилається…');
+
+    typeDraft(secondSent.text);
+    submitReply();
+    expect(el('reply-input').value).toBe('');
+    expect(Array.from(document.querySelectorAll('[data-opt]'), row => row.textContent)).toEqual([
+        expect.stringContaining(firstSent.text), expect.stringContaining(secondSent.text),
+    ]);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(posts()).toHaveLength(1);
+    expect(JSON.parse(posts()[0][1].body).text).toBe(firstSent.text);
+
+    first.resolve(sent(firstSent));
+    await vi.waitFor(() => expect(threadMessages()).toEqual([10, 12]));
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    expect(JSON.parse(posts()[1][1].body).text).toBe(secondSent.text);
+    second.resolve(sent(secondSent));
+    await vi.waitFor(() => expect(threadMessages()).toEqual([10, 12, 13]));
+    expect(document.querySelector('[data-opt]')).toBeNull();
+
+    void pollInbox();
+    await vi.waitFor(() => expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/inbox/conversations/1/messages?after=10'));
+    history.resolve(chat(1, [message(11), firstSent, secondSent]));
+    await vi.waitFor(() => expect(threadMessages()).toEqual([10, 11, 12, 13]));
+});
+
+it('повторює невдалу репліку в початковому діалозі й зберігає нові чернетки', async () => {
+    const first = deferred();
+    const retry = deferred();
+    let attempts = 0;
+    fetchMock.mockImplementation(async url => {
+        if (url.endsWith('/1/send')) return ++attempts === 1 ? first.promise : retry.promise;
+        if (url.endsWith('/2/send')) return sent(outgoing(22, 'Репліка другого діалогу'));
+        return defaultResponse(url);
+    });
+
+    await page.openConversation(1);
+    typeDraft('Репліка для повтору');
+    submitReply();
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    typeDraft('Свіжа чернетка першого діалогу');
+
+    await page.openConversation(2);
+    typeDraft('Репліка другого діалогу');
+    submitReply();
+    await vi.waitFor(() => expect(threadMessages()).toEqual([22]));
+    typeDraft('Свіжа чернетка другого діалогу');
+    first.resolve(response({ ok: false, error: 'Не вдалося надіслати' }, 502));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(el('reply-input').value).toBe('Свіжа чернетка другого діалогу');
+    expect(document.querySelector('button[data-retry-text]')).toBeNull();
+
+    await page.openConversation(1);
+    await vi.waitFor(() => expect(document.querySelector('button[data-retry-text]')).not.toBeNull());
+    expect(document.querySelector('[data-opt]').textContent).toContain('Репліка для повтору');
+    expect(el('reply-input').value).toBe('Свіжа чернетка першого діалогу');
+    const repeat = document.querySelector('button[data-retry-text]');
+    repeat.click();
+    repeat.click();
+    await vi.waitFor(() => expect(attempts).toBe(2));
+    const retries = posts().filter(([url]) => url.endsWith('/1/send'));
+    expect(retries.map(([, options]) => JSON.parse(options.body).text)).toEqual(['Репліка для повтору', 'Репліка для повтору']);
+    retry.resolve(sent(outgoing(23, 'Репліка для повтору')));
+    await vi.waitFor(() => expect(threadMessages()).toEqual([23]));
+    expect(el('reply-input').value).toBe('Свіжа чернетка першого діалогу');
+    await page.openConversation(2);
+    expect(el('reply-input').value).toBe('Свіжа чернетка другого діалогу');
+});
+
+it('не повторює текст автоматично, коли мережа втратила підтвердження', async () => {
+    const reply = outgoing(24, 'Повідомлення без підтвердження');
+    let attempts = 0;
+    fetchMock.mockImplementation(async url => {
+        if (!url.endsWith('/1/send')) return defaultResponse(url);
+        if (++attempts === 1) throw new TypeError('З’єднання перервалося');
+        return sent(reply);
+    });
+
+    await page.openConversation(1);
+    typeDraft(reply.text);
+    submitReply();
+    await vi.waitFor(() => expect(document.querySelector('[data-opt]').textContent).toContain('Підтвердження не отримано'));
+    expect(posts()).toHaveLength(1);
+    expect(el('reply-input').disabled).toBe(false);
+
+    document.querySelector('button[data-retry-text]').click();
+    await vi.waitFor(() => expect(threadMessages()).toEqual([24]));
+    expect(posts()).toHaveLength(2);
+});
+
+it('вкладення з підписом чекає на попередній текст у тому самому діалозі', async () => {
+    const first = deferred();
+    const upload = deferred();
+    fetchMock.mockImplementation(async (url, options) => {
+        if (url.endsWith('/1/send-attachment')) return upload.promise;
+        if (url.endsWith('/1/send')) {
+            const { text } = JSON.parse(options.body);
+            return text === 'Попередній текст' ? first.promise : sent(outgoing(32, text));
+        }
+        return defaultResponse(url);
+    });
+
+    await page.openConversation(1);
+    typeDraft('Попередній текст');
+    submitReply();
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    typeDraft('Підпис до вкладення');
+    page.stageFile({ files: [attachment('receipt.pdf')] });
+    submitReply();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(posts()).toHaveLength(1);
+
+    first.resolve(sent(outgoing(31, 'Попередній текст')));
+    await vi.waitFor(() => expect(posts().map(([url]) => url)).toEqual([
+        '/api/inbox/conversations/1/send', '/api/inbox/conversations/1/send-attachment',
+    ]));
+    upload.resolve(response({ ok: true }));
+    await vi.waitFor(() => expect(posts().map(([url]) => url)).toEqual([
+        '/api/inbox/conversations/1/send', '/api/inbox/conversations/1/send-attachment', '/api/inbox/conversations/1/send',
+    ]));
+    expect(JSON.parse(posts()[2][1].body).text).toBe('Підпис до вкладення');
+    await vi.waitFor(() => expect(el('reply-input').value).toBe(''));
 });
 
 it('завершення надсилання файлу не зачіпає відкритий діалог та його чернетку', async () => {

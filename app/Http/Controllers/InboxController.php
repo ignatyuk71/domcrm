@@ -280,20 +280,26 @@ class InboxController extends Controller
             return response()->json(['ok' => false, 'error' => $res['error'] ?? 'Помилка відправки'], 502);
         }
 
-        $msg = InboxMessage::create([
-            'inbox_conversation_id' => $conversation->id,
-            'direction' => 'out',
-            'sender' => 'agent',
-            'external_message_id' => $res['message_id'] ?? null,
-            'text' => $data['text'],
-            'sent_at' => now(),
-        ]);
+        $messages = $conversation->messages();
+        $attributes = ['direction' => 'out', 'sender' => 'agent'];
+        $values = ['text' => $data['text'], 'sent_at' => now()];
+        $externalId = $res['message_id'] ?? null;
+        // Ехо Meta може зберегти цю репліку до завершення запиту на надсилання.
+        $msg = $externalId === null
+            ? $messages->create($attributes + $values)
+            : $messages->createOrFirst($attributes + ['external_message_id' => $externalId], $values);
 
-        $conversation->update([
-            'last_message_at' => now(),
-            'last_message_text' => mb_substr($data['text'], 0, 480),
-            'last_message_direction' => 'out',
-        ]);
+        $sentAt = $msg->sent_at ?? $msg->created_at;
+        if ($sentAt !== null) {
+            $comparison = $msg->wasRecentlyCreated ? '<=' : '<';
+            InboxConversation::query()->whereKey($conversation->id)
+                ->where(fn ($query) => $query->whereNull('last_message_at')->orWhere('last_message_at', $comparison, $sentAt))
+                ->update([
+                    'last_message_at' => $sentAt,
+                    'last_message_text' => mb_substr($msg->text ?? $data['text'], 0, 480),
+                    'last_message_direction' => 'out',
+                ]);
+        }
         $this->pauseAiAfterOperator($conversation);
 
         return response()->json([
@@ -304,7 +310,9 @@ class InboxController extends Controller
                 'sender' => 'agent',
                 'text' => $msg->text,
                 'attachments' => [],
-                'sent_at_human' => now()->format('d.m H:i'),
+                'context' => null,
+                'sort_at' => $sentAt?->getTimestamp() ?? 0,
+                'sent_at_human' => $sentAt?->format('d.m H:i'),
             ],
         ]);
     }

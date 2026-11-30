@@ -141,6 +141,9 @@
         .ib-bub img { max-width: 230px; border-radius: 16px; display: block; }
         .ib-time-mini { font-size: .58rem; color: #8a8d91; margin: 2px 6px 8px; }
         .ib-time-mini.out { text-align: right; }
+        .ib-send-status { margin: 1px 6px 8px; text-align: right; color: #64748b; font-size: .72rem; }
+        .ib-send-status.is-error { color: #a43e38; }
+        .ib-send-retry { border: 0; background: transparent; color: #a43e38; font: inherit; font-weight: 700; text-decoration: underline; padding: 3px 5px; }
         .ib-ctx { max-width: 64%; background: #f5f6f8; border-left: 3px solid #cdd2dc; border-radius: 10px; padding: 6px 10px; margin-bottom: 2px; font-size: .74rem; color: #65676b; display: flex; flex-direction: column; gap: 4px; }
         .ib-ctx img { max-width: 120px; max-height: 120px; border-radius: 8px; object-fit: cover; display: block; }
 
@@ -1616,6 +1619,7 @@
                 nodes: new Map(),
                 before: data.pagination?.before ?? null,
                 after: data.pagination?.after ?? 0,
+                confirmedOutgoingId: 0,
                 hasMore: Boolean(data.pagination?.has_more),
                 olderPending: false,
                 polling: false,
@@ -1779,6 +1783,10 @@
         }
 
         function renderThreadHistory(history, conversation, opts = {}) {
+            mergeConfirmedTexts(history);
+            if (history.confirmedOutgoingId > (conversation.last_out_id ?? 0)) {
+                conversation = { ...conversation, last_out_id: history.confirmedOutgoingId, last_out_read: false };
+            }
             renderPinnedSource(conversation.source_context ?? null);
             const previous = history.presentation;
             history.presentation = conversation;
@@ -1786,7 +1794,7 @@
                 || previous?.last_out_read !== conversation.last_out_read) {
                 renderMessages(history, { ...opts, lastOutId: conversation.last_out_id, lastOutRead: conversation.last_out_read });
                 history.renderedMessages = history.messages;
-            }
+            } else syncPendingTexts(history);
             updateHistoryControls(history);
         }
 
@@ -1798,7 +1806,6 @@
             const anchor = !followLatest && [...threadMessageItems.children].find(el => el.dataset.messageId && el.getBoundingClientRect().bottom > viewportTop);
             const anchorTop = anchor ? anchor.getBoundingClientRect().top : null;
             updateHistoryControls(history);
-            threadMessageItems.querySelectorAll('[data-opt]').forEach(el => el.remove());
             let position = threadMessageItems.firstElementChild;
             history.messages.forEach((message, i) => {
                 const next = history.messages[i + 1];
@@ -1821,8 +1828,7 @@
                 element.nextDirection = next?.direction;
                 element.readTicks = ticks;
             });
-            pendingTexts = pendingTexts.filter(p => p.convId !== history.id || !isPendingMessageLoaded(p, history));
-            appendPending();
+            syncPendingTexts(history);
             if (followLatest) box.scrollTop = box.scrollHeight;
             else if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
         }
@@ -1847,54 +1853,125 @@
             return `${ctxHtml(m.context, out, 'message-' + m.id)}<div class="ib-row ${out ? 'out' : ''}"><div class="ib-bub ${out ? 'out' : 'in'}${media}">${aiMark}${m.text ? esc(m.text) : ''}${atts}</div></div>${time}`;
         }
 
-        // Показуємо текст у гілці, поки Meta підтверджує надсилання.
-        let optSeq = 0, pendingTexts = [];
+        let pendingTextSeq = 0;
+        const pendingTexts = new Map();
+        const conversationSends = new Map();
 
-        function optBubbleHtml(p) {
-            return `<div class="ib-row out" data-opt="${p.key}"><div class="ib-bub out">${esc(p.text)}</div></div>`;
+        function queueConversationSend(id, send) {
+            const previous = conversationSends.get(id);
+            const request = previous ? previous.then(send, send) : send();
+            conversationSends.set(id, request);
+            const release = () => {
+                if (conversationSends.get(id) === request) conversationSends.delete(id);
+            };
+            void request.then(release, release);
+            return request;
         }
 
-        function appendPending() {
-            const mine = pendingTexts.filter(p => p.convId === activeId);
-            if (!mine.length) return;
-            mine.forEach(p => threadMessageItems.insertAdjacentHTML('beforeend', optBubbleHtml(p)));
-        }
-
-        function isPendingMessageLoaded(pending, history) {
-            return pending.messageId !== null && (history.nodes.has(pending.messageId) || history.after >= pending.messageId);
-        }
-
-        function removePending(pending) {
-            pendingTexts = pendingTexts.filter(item => item !== pending);
-            threadMessageItems.querySelector(`[data-opt="${pending.key}"]`)?.remove();
-        }
-
-        async function sendTextOptimistic(text, convId) {
-            const p = { key: ++optSeq, convId, text, messageId: null };
-            pendingTexts.push(p);
-            if (convId === activeId) {
-                threadMessageItems.insertAdjacentHTML('beforeend', optBubbleHtml(p));
+        function createPendingText(text, convId, retryContext = null) {
+            const key = ++pendingTextSeq;
+            const node = document.createElement('div');
+            node.className = 'ib-message';
+            node.dataset.opt = key;
+            node.innerHTML = `<div class="ib-row out"><div class="ib-bub out">${esc(text)}</div></div>
+                <div class="ib-send-status"></div>`;
+            const pending = { key, convId, text, node, context: retryContext ?? `send-text-${convId}-${key}`, hadError: retryContext !== null };
+            pendingTexts.set(key, pending);
+            setPendingTextStatus(pending, 'Надсилається…');
+            if (threadHistory?.id === convId) {
+                threadMessageItems.append(node);
                 threadMessagesBox.scrollTop = threadMessagesBox.scrollHeight;
             }
-            try {
-                const res = await fetch(`/api/inbox/conversations/${convId}/send`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' },
-                    body: JSON.stringify({ text })
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok || !data.ok) throw new Error(data.error || data.message || 'Не вдалося надіслати повідомлення.');
-                p.messageId = Number.isSafeInteger(data.message?.id) ? data.message.id : null;
-                if (p.messageId === null || (threadHistory?.id === convId && isPendingMessageLoaded(p, threadHistory))) removePending(p);
-                if (isOpenConversation(convId)) void pollThreadMessages();
-            } catch (e) {
-                removePending(p);
-                throw e;
+            return pending;
+        }
+
+        function setPendingTextStatus(pending, label, failed = false) {
+            pending.failed = failed;
+            const status = pending.node.lastElementChild;
+            status.classList.toggle('is-error', failed);
+            status.innerHTML = `<span role="status">${esc(label)}</span>${failed
+                ? ` <button type="button" class="ib-send-retry" data-retry-text="${pending.key}">Повторити</button>` : ''}`;
+        }
+
+        function removePendingText(pending) {
+            pendingTexts.delete(pending.key);
+            pending.node.remove();
+        }
+
+        function mergeConfirmedTexts(history) {
+            const messages = [];
+            for (const pending of pendingTexts.values()) {
+                if (pending.convId !== history.id || !pending.message) continue;
+                const message = pending.message;
+                const known = history.messages.some(item => item.id === message.id);
+                if (known || Number.isSafeInteger(message.sort_at)) {
+                    history.confirmedOutgoingId = Math.max(history.confirmedOutgoingId, message.id);
+                    if (!known) messages.push(message);
+                }
+            }
+            // Курсор опитування лишається на місці, щоб не пропустити інші нові повідомлення.
+            if (messages.length) mergeThreadMessages(history, messages, { older: true });
+        }
+
+        function syncPendingTexts(history) {
+            for (const pending of pendingTexts.values()) {
+                if (pending.convId !== history.id) continue;
+                if (history.nodes.has(pending.message?.id)) removePendingText(pending);
+                else if (pending.node.parentElement !== threadMessageItems) threadMessageItems.append(pending.node);
             }
         }
+
+        async function postPendingText(pending) {
+            const { convId, text } = pending;
+            const res = await fetch(`/api/inbox/conversations/${convId}/send`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' },
+                body: JSON.stringify({ text })
+            }).catch(() => null);
+            const data = await res?.json().catch(() => null);
+            const unconfirmed = !res || (res.ok && typeof data?.ok !== 'boolean') || (res.status >= 500 && data?.ok !== false);
+            if (unconfirmed) {
+                const error = new Error('Не вдалося підтвердити надсилання. Перевірте переписку перед повтором.');
+                error.unconfirmed = true;
+                throw error;
+            }
+            if (!res.ok || !data?.ok) throw new Error(data?.error || data?.message || 'Не вдалося надіслати повідомлення.');
+
+            const message = data.message;
+            if (Number.isSafeInteger(message?.id)) {
+                pending.message = message;
+                setPendingTextStatus(pending, 'Надіслано');
+                const history = threadHistory;
+                if (history?.id === convId) renderThreadHistory(history, history.presentation);
+            } else removePendingText(pending);
+            if (!Number.isSafeInteger(message?.sort_at) && isOpenConversation(convId)) void pollThreadMessages();
+        }
+
+        function queuePendingText(pending) {
+            if (pending.failed) setPendingTextStatus(pending, 'Надсилається…');
+            return queueConversationSend(pending.convId, async () => {
+                try {
+                    await postPendingText(pending);
+                    if (pending.hadError) chatNotify('success', 'Повідомлення надіслано.', pending.context);
+                    void loadConversations();
+                } catch (error) {
+                    pending.hadError = true;
+                    setPendingTextStatus(pending, error.unconfirmed ? 'Підтвердження не отримано' : 'Не надіслано', true);
+                    chatNotify('error', error.message, pending.context);
+                }
+            });
+        }
+
+        threadMessageItems.addEventListener('click', event => {
+            const button = event.target.closest('[data-retry-text]');
+            if (!button) return;
+            const pending = pendingTexts.get(Number(button.dataset.retryText));
+            if (pending?.failed && isOpenConversation(pending.convId)) void queuePendingText(pending);
+        });
 
         const replyDrafts = new Map();
         const replyTa = document.getElementById('reply-input');
+        const REPLY_TEXT_LIMIT = 2000;
 
         function replyDraft(id = activeId) {
             if (!replyDrafts.has(id)) replyDrafts.set(id, { text: '', attachments: [], sending: false, failed: false });
@@ -1967,13 +2044,35 @@
             if (!canCompose()) return;
             const id = activeId;
             const draft = replyDraft(id);
-            const context = `send-${id}`;
             const text = like ? '👍' : draft.text.trim();
             if (like && (draft.text.trim() || draft.attachments.length)) return;
             if (!text && !draft.attachments.length) return;
+            if (text.length > REPLY_TEXT_LIMIT && Array.from(text).length > REPLY_TEXT_LIMIT) {
+                draft.failed = true;
+                chatNotify('error', `Повідомлення може містити до ${REPLY_TEXT_LIMIT} символів.`, `send-${id}`);
+                replyTa.focus({ preventScroll: true });
+                return;
+            }
+
+            if (!draft.attachments.length) {
+                const retryContext = !like && draft.failed ? `send-${id}` : null;
+                if (!like) {
+                    draft.failed = false;
+                    draft.text = '';
+                    replyTa.value = '';
+                    autoGrow();
+                    replyTa.focus({ preventScroll: true });
+                }
+                return queuePendingText(createPendingText(text, id, retryContext));
+            }
 
             draft.sending = true;
             updateComposer();
+            return queueConversationSend(id, () => sendAttachmentReply(id, draft, text));
+        }
+
+        async function sendAttachmentReply(id, draft, text) {
+            const context = `send-${id}`;
             let sentAttachment = false;
             try {
                 while (draft.attachments.length) {
@@ -1989,8 +2088,16 @@
                     draft.attachments.shift();
                     sentAttachment = true;
                 }
-                if (text) await sendTextOptimistic(text, id);
-                if (!like) draft.text = '';
+                if (text) {
+                    const pending = createPendingText(text, id);
+                    try {
+                        await postPendingText(pending);
+                    } catch (error) {
+                        removePendingText(pending);
+                        throw error;
+                    }
+                }
+                draft.text = '';
                 if (draft.failed) chatNotify('success', 'Повідомлення надіслано.', context);
                 draft.failed = false;
                 void loadConversations();
