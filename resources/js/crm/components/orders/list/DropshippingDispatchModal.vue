@@ -4,6 +4,8 @@ import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import http from '@/crm/api/http';
 import Toast from '@/crm/components/ui/Toast.vue';
 import { useToast } from '@/crm/composables/useToast';
+import { copyPng, imageAsPng } from '@/crm/utils/clipboardImage';
+import { waybillAsPng, waybillViewport } from '@/crm/utils/waybillImage';
 
 const props = defineProps({
   order: { type: Object, required: true },
@@ -22,6 +24,7 @@ const savingContact = ref(false);
 const canvas = shallowRef(null);
 const pdfUrl = ref('');
 const previewReady = ref(false);
+const copying = ref(false);
 const failedPhotos = reactive(new Set());
 const loading = ref(true);
 const controller = new AbortController();
@@ -48,14 +51,36 @@ const items = computed(() => (props.order.items || []).map(item => {
   try {
     const url = new URL(item.photo, window.location.href);
     if (!['http:', 'https:'].includes(url.protocol)) return { ...item, photo: null };
-    const downloadable = Boolean(item.id) && url.origin === window.location.origin;
-    return { ...item, downloadable, fileUrl: downloadable ? `${baseUrl.value}/items/${item.id}/photo` : url.href };
+    return { ...item, externalPhoto: url.origin !== window.location.origin };
   } catch {
     return { ...item, photo: null };
   }
 }));
 let trigger;
 let activePdf;
+let waybill;
+
+async function copyAttachment(item) {
+  if (copying.value || (!item && !previewReady.value)) return;
+  copying.value = true;
+  const failureTitle = item ? 'Не вдалося скопіювати фото' : 'Не вдалося скопіювати ТТН';
+  try {
+    await copyPng(() => item
+      ? imageAsPng(item.photo, controller.signal)
+      : waybillAsPng(waybill, canvas.value, controller.signal));
+    if (!controller.signal.aborted && (!toast.show || toast.type !== 'error' || toast.title === failureTitle)) {
+      showToast({ type: 'success', title: item ? 'Фото скопійовано' : 'ТТН скопійовано як зображення',
+        messages: ['Вставте зображення в чат Telegram.'] });
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      showToast({ type: 'error', title: failureTitle, messages: [error.message || 'Спробуйте ще раз.'],
+        actionLabel: 'Повторити', onAction: () => copyAttachment(item) });
+    }
+  } finally {
+    copying.value = false;
+  }
+}
 
 async function errorMessage(error, fallback) {
   let payload = error.response?.data;
@@ -75,24 +100,29 @@ async function renderWaybill(blob) {
     const pdf = await task.promise;
     const page = await pdf.getPage(1);
     if (controller.signal.aborted) return;
-    const sheet = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({ scale: Math.min(1152 / sheet.width, 1600 / sheet.height) });
+    const viewport = waybillViewport(page);
     const surface = canvas.value;
     surface.width = Math.ceil(viewport.width);
     surface.height = Math.ceil(viewport.height);
     await page.render({ canvas: surface, viewport }).promise;
+    if (controller.signal.aborted) return;
+    waybill = pdf;
     previewReady.value = true;
-  } finally {
+  } catch (error) {
     if (activePdf === task) {
       activePdf = null;
       await task.destroy();
     }
+    throw error;
   }
 }
 
 async function loadPreview() {
   loading.value = true;
   previewReady.value = false;
+  waybill = null;
+  activePdf?.destroy();
+  activePdf = null;
   if (pdfUrl.value) URL.revokeObjectURL(pdfUrl.value);
   pdfUrl.value = '';
   const [partner, pdf] = await Promise.allSettled([
@@ -225,9 +255,12 @@ onBeforeUnmount(() => {
                   <dt>Розмір</dt><dd>{{ item.size || '—' }}</dd>
                   <dt>Кількість</dt><dd>{{ item.qty }} шт.</dd>
                 </dl>
-                <a v-if="item.fileUrl && !failedPhotos.has(item.photo)" class="photo-file" :href="item.fileUrl" :download="item.downloadable || undefined" :target="item.downloadable ? undefined : '_blank'" rel="noopener noreferrer">
-                  {{ item.downloadable ? 'Завантажити фото' : 'Відкрити фото' }}
-                </a>
+                <div v-if="item.photo && !failedPhotos.has(item.photo)" class="photo-actions">
+                  <button type="button" class="btn btn-sm copy-image" :disabled="copying" @click="copyAttachment(item)">
+                    <i class="bi bi-clipboard" aria-hidden="true"></i>Скопіювати фото
+                  </button>
+                  <a v-if="item.externalPhoto" :href="item.photo" target="_blank" rel="noopener noreferrer">Відкрити фото</a>
+                </div>
               </div>
             </article>
           </section>
@@ -243,12 +276,17 @@ onBeforeUnmount(() => {
             <div v-show="previewReady" class="waybill-viewer">
               <canvas ref="canvas" role="img" aria-label="Перша сторінка ТТН"></canvas>
             </div>
+            <div v-if="previewReady" class="waybill-actions">
+              <button type="button" class="btn btn-sm copy-image" :disabled="copying" @click="copyAttachment()">
+                <i class="bi bi-clipboard" aria-hidden="true"></i>Скопіювати ТТН як зображення
+              </button>
+            </div>
             <p v-if="!previewReady" class="viewer-message" aria-live="polite">{{ loading ? 'Завантаження накладної…' : 'Перегляд накладної недоступний.' }}</p>
           </section>
         </div>
 
         <footer class="dispatch-footer">
-          <small>Збережіть фото й PDF, відкрийте чат і прикріпіть обидва файли до чернетки.</small>
+          <small>Скопіюйте й вставте в чат спочатку фото, потім ТТН.</small>
           <div class="dispatch-actions">
             <button type="button" class="btn btn-light" :disabled="savingContact" @click="dismiss">Закрити</button>
             <a v-if="chat" class="btn dispatch-send" :href="chat.app" rel="noopener noreferrer"><i class="bi bi-telegram" aria-hidden="true"></i>Відкрити чат у Telegram</a>
@@ -283,7 +321,11 @@ onBeforeUnmount(() => {
 .contact-form { display: grid; gap: 5px; font-size: .8rem; }
 .contact-fields { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .contact-fields input { flex: 1 1 160px; min-width: 0; }
-.photo-file, .pdf-links a { font-size: .78rem; font-weight: 600; color: #4f46c7; }
+.photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 6px; }
+.photo-actions a, .pdf-links a { font-size: .78rem; font-weight: 600; color: #4f46c7; }
+.copy-image { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #dcd9f5; border-radius: 7px; color: #4438a4; background: #f7f6ff; font-size: .8rem; font-weight: 600; }
+.copy-image:hover, .copy-image:focus-visible { color: #372b88; border-color: #b7afe9; background: #efedff; }
+.waybill-actions { padding: 8px 12px; }
 .pdf-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }
 .item-list { display: grid; gap: 8px; }
 .dispatch-item { display: flex; align-items: center; gap: 14px; padding: 10px; border: 1px solid #dfe5ec; border-radius: 12px; }

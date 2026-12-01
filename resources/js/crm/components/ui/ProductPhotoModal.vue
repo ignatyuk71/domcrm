@@ -1,5 +1,6 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { copyPng, imageAsPng } from '@/crm/utils/clipboardImage';
 
 const props = defineProps({
   src: { type: String, required: true },
@@ -24,46 +25,16 @@ onBeforeUnmount(() => {
   document.body.style.overflow = previousOverflow;
 });
 
-function imageAsPng() {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.crossOrigin = 'anonymous';
-    image.onload = () => {
-      try {
-        // Буфер обміну приймає PNG; зберігаємо оригінальний розмір фото.
-        const canvas = document.createElement('canvas');
-        canvas.width = image.naturalWidth;
-        canvas.height = image.naturalHeight;
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error('Canvas недоступний');
-        context.drawImage(image, 0, 0);
-        canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Не вдалося створити PNG')), 'image/png');
-      } catch (cause) {
-        reject(cause);
-      }
-    };
-    image.onerror = () => reject(new Error('Не вдалося завантажити фото для копіювання'));
-    image.src = props.src;
-  });
-}
-
 async function copyImage() {
   if (copying.value || imageFailed.value) return;
   error.value = '';
   copied.value = false;
-  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-    error.value = 'Копіювання зображень недоступне. Відкрийте CRM через HTTPS у браузері з підтримкою цієї функції.';
-    return;
-  }
   copying.value = true;
   try {
-    // Викликаємо запис одразу після кліку, щоб зберегти дозвіл користувацького жесту.
-    const png = imageAsPng();
-    void png.catch(() => {});
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    await copyPng(() => imageAsPng(props.src));
     copied.value = true;
-  } catch {
-    error.value = 'Не вдалося скопіювати фото. Перевірте дозвіл браузера на буфер обміну та доступність зображення.';
+  } catch (cause) {
+    error.value = cause.message || 'Не вдалося скопіювати фото.';
   } finally {
     copying.value = false;
   }
