@@ -81,25 +81,6 @@
                  </div>
               </div>
 
-              <div class="form-check form-switch mb-4">
-                <input
-                  id="product-dropshipping"
-                  v-model="form.is_dropshipping"
-                  type="checkbox"
-                  role="switch"
-                  class="form-check-input"
-                  :class="{ 'is-invalid': errors.is_dropshipping }"
-                  :aria-invalid="Boolean(errors.is_dropshipping)"
-                  :aria-describedby="errors.is_dropshipping ? 'product-dropshipping-error' : undefined"
-                  :disabled="loading"
-                  @change="errors.is_dropshipping = ''"
-                >
-                <label for="product-dropshipping" class="form-check-label">Доступний для дропшипінгу</label>
-                <div v-if="errors.is_dropshipping" id="product-dropshipping-error" class="invalid-feedback">
-                  {{ errors.is_dropshipping }}
-                </div>
-              </div>
-
               <div>
                 <label class="form-label-custom">Опис</label>
                 <textarea
@@ -407,7 +388,6 @@ const form = reactive({
   sale_price: props.initialProduct?.sale_price ?? null,
   currency: props.initialProduct?.currency ?? 'UAH',
   sku: props.initialProduct?.sku ?? '',
-  is_dropshipping: props.initialProduct?.is_dropshipping ?? false,
   stock_qty: props.initialProduct?.stock_qty ?? null,
   min_stock: props.initialProduct?.min_stock ?? null,
   description: props.initialProduct?.description ?? '',
@@ -562,8 +542,6 @@ function handleSubmit() {
 }
 
 async function performSave() {
-  if (loading.value) return
-
   showConfirmModal.value = false
   loading.value = true
   try {
@@ -573,7 +551,7 @@ async function performSave() {
       if (key === 'variants') return
       if (val === null || val === undefined) return
       if (typeof val === 'string' && val.trim() === '' && key !== 'title') return
-      fd.append(key, typeof val === 'boolean' ? Number(val) : val)
+      fd.append(key, val)
     })
     if (imageFile.value) fd.append('main_photo', imageFile.value)
     fd.append('variants', JSON.stringify(form.variants.map((v) => ({
@@ -589,12 +567,11 @@ async function performSave() {
       fd.set('stock_qty', form.stock_qty || 0);
     }
 
-    const config = { headers: { 'Content-Type': 'multipart/form-data', 'X-Product-Form': '1' } }
     if (isEdit.value) {
       fd.append('_method', 'PUT')
-      await http.post(`/products/${form.id}`, fd, config)
+      await http.post(`/products/${form.id}`, fd, { headers: { 'Content-Type': 'multipart/form-data' } })
     } else {
-      await http.post('/products', fd, config)
+      await http.post('/products', fd, { headers: { 'Content-Type': 'multipart/form-data' } })
     }
 
     window.location.href = '/products'

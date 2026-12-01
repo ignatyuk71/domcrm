@@ -11,13 +11,12 @@ export function searchProducts(queryOrParams = '') {
     });
 }
 
-export function fetchProducts(params = {}, { signal } = {}) {
+export function fetchProducts(params = {}) {
     return http.get('/products', {
         params: {
             with_variants: 1,
             ...params,
         },
-        signal,
         headers: { Accept: 'application/json' },
     });
 }

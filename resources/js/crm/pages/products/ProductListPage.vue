@@ -1,6 +1,5 @@
 <template>
   <div class="product-page container-fluid px-0 px-md-3">
-    <Toast v-bind="loadToast" @close="closeLoadToast" @action="retryLoad" />
     <transition name="toast-pop">
       <div v-if="toast.show" class="products-toast" :class="toast.type">
         <div class="toast-icon">
@@ -28,17 +27,6 @@
             />
           </label>
 
-          <button
-            type="button"
-            class="btn btn-outline-primary btn-dropshipping"
-            :class="{ active: onlyDropshipping }"
-            :aria-pressed="onlyDropshipping"
-            @click="toggleDropshipping"
-          >
-            <i class="bi bi-truck" aria-hidden="true"></i>
-            Дропшипінг
-          </button>
-
           <label class="filter-field filter-field--select">
             <i class="bi bi-grid"></i>
             <select v-model="selectedCategory" class="form-select border-0" @change="loadProducts(1)">
@@ -60,13 +48,13 @@
         </a>
       </div>
 
-      <div v-if="!hasLoadError" class="toolbar-panel__meta">
+      <div class="toolbar-panel__meta">
         <span>{{ pageSummary }}</span>
         <span v-if="selectedCategoryLabel">Категорія: {{ selectedCategoryLabel }}</span>
       </div>
     </section>
 
-    <section class="list-panel" :class="{ 'is-loading': isLoading }" :aria-busy="isLoading">
+    <section class="list-panel" :class="{ 'is-loading': isLoading }">
       <div class="list-head d-none d-lg-grid">
         <span></span>
         <span>Фото</span>
@@ -78,7 +66,7 @@
         <span class="text-end">Дії</span>
       </div>
 
-      <div v-if="!hasLoadError && products.length" class="list-body">
+      <div v-if="products.length" class="list-body">
         <template v-for="product in products" :key="product.id">
           <article class="product-row" :class="{ 'product-row--expanded': isProductExpanded(product.id) }">
             <div class="product-row__toggle">
@@ -107,15 +95,7 @@
             </div>
 
             <div class="product-row__name">
-              <div class="product-title d-flex flex-wrap align-items-center column-gap-2 row-gap-1">
-                <span>{{ product.title }}</span>
-                <span
-                  v-if="product.is_dropshipping"
-                  class="badge rounded-pill bg-primary-subtle text-primary-emphasis product-dropshipping-badge"
-                >
-                  Дропшипінг
-                </span>
-              </div>
+              <div class="product-title">{{ product.title }}</div>
               <div class="product-description">
                 {{ product.description || 'Без опису' }}
               </div>
@@ -261,7 +241,7 @@
         </template>
       </div>
 
-      <div v-else-if="!isLoading && !hasLoadError" class="empty-state">
+      <div v-else-if="!isLoading" class="empty-state">
         <i class="bi bi-box-seam"></i>
         <strong>Товарів не знайдено</strong>
         <span>Спробуйте змінити пошук або скинути фільтри.</span>
@@ -272,7 +252,7 @@
       </div>
     </section>
 
-    <div v-if="!hasLoadError && pagination.last_page > 1" class="list-pagination">
+    <div v-if="pagination.last_page > 1" class="list-pagination">
       <span>{{ pageSummary }}</span>
 
       <nav>
@@ -325,8 +305,6 @@ import {
   updateProductInline,
   updateProductVariant,
 } from '@/crm/api/products'
-import Toast from '@/crm/components/ui/Toast.vue'
-import { useToast } from '@/crm/composables/useToast'
 
 const availabilityOptions = [
   { value: 'in_stock', label: 'В наявності' },
@@ -338,9 +316,7 @@ const products = ref([])
 const query = ref('')
 const categories = ref([])
 const selectedCategory = ref('')
-const onlyDropshipping = ref(false)
 const isLoading = ref(false)
-const hasLoadError = ref(false)
 const isLoadingCategories = ref(false)
 const expandedProductIds = ref([])
 const deleteModalOpen = ref(false)
@@ -351,7 +327,6 @@ const toast = reactive({
   message: '',
   type: 'success',
 })
-const { toast: loadToast, showToast: showLoadToast, closeToast: closeLoadToast, runAction: retryLoad } = useToast()
 const pagination = reactive({
   current_page: 1,
   last_page: 1,
@@ -361,7 +336,6 @@ const pagination = reactive({
 
 let searchTimer = null
 let toastTimer = null
-let productsRequest = null
 
 const normalizeStock = (value) => {
   const parsed = Number(value)
@@ -430,7 +404,7 @@ const selectedCategoryLabel = computed(() => {
   return current?.name || ''
 })
 
-const hasFilters = computed(() => Boolean(query.value || selectedCategory.value || onlyDropshipping.value))
+const hasFilters = computed(() => Boolean(query.value || selectedCategory.value))
 
 const pageSummary = computed(() => {
   if (!pagination.total) {
@@ -467,22 +441,15 @@ const hideToast = () => {
 }
 
 const loadProducts = async (page = 1) => {
-  clearTimeout(searchTimer)
-  productsRequest?.abort()
-  const request = new AbortController()
-  productsRequest = request
   isLoading.value = true
 
   try {
     const { data } = await fetchProducts({
       q: query.value || undefined,
       category: selectedCategory.value || undefined,
-      is_dropshipping: onlyDropshipping.value ? 1 : undefined,
       page,
       per_page: pagination.per_page,
-    }, { signal: request.signal })
-
-    if (request.signal.aborted) return
+    })
 
     const payload = data || {}
     const rows = Array.isArray(payload?.data)
@@ -493,8 +460,6 @@ const loadProducts = async (page = 1) => {
 
     products.value = rows.map(normalizeProduct)
     expandedProductIds.value = expandedProductIds.value.filter((id) => products.value.some((product) => product.id === id))
-    hasLoadError.value = false
-    closeLoadToast()
 
     if (payload?.current_page) {
       pagination.current_page = payload.current_page
@@ -503,22 +468,10 @@ const loadProducts = async (page = 1) => {
       pagination.per_page = payload.per_page
     }
   } catch (error) {
-    if (request.signal.aborted) return
-
     console.error('Не вдалося завантажити товари', error)
-    hasLoadError.value = true
-    showLoadToast({
-      title: 'Не вдалося завантажити товари',
-      messages: [error.response?.data?.message || 'Спробуйте завантажити список ще раз.'],
-      type: 'error',
-      actionLabel: 'Повторити',
-      onAction: () => loadProducts(page),
-    })
+    showToast(error.response?.data?.message || 'Не вдалося завантажити товари.', 'error')
   } finally {
-    if (!request.signal.aborted) {
-      productsRequest = null
-      isLoading.value = false
-    }
+    isLoading.value = false
   }
 }
 
@@ -553,15 +506,9 @@ const debouncedLoad = () => {
   }, 280)
 }
 
-const toggleDropshipping = () => {
-  onlyDropshipping.value = !onlyDropshipping.value
-  loadProducts(1)
-}
-
 const resetFilters = () => {
   query.value = ''
   selectedCategory.value = ''
-  onlyDropshipping.value = false
   loadProducts(1)
 }
 
@@ -817,8 +764,6 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  productsRequest?.abort()
-
   if (searchTimer) {
     clearTimeout(searchTimer)
   }
@@ -867,7 +812,6 @@ onUnmounted(() => {
 .toolbar-panel__filters {
   flex: 1;
   flex-wrap: wrap;
-  justify-content: flex-start;
 }
 
 .toolbar-panel__meta {
@@ -901,7 +845,6 @@ onUnmounted(() => {
 }
 
 .btn-add-product,
-.btn-dropshipping,
 .btn-reset {
   display: inline-flex;
   align-items: center;
@@ -1028,7 +971,6 @@ onUnmounted(() => {
   font-size: 1rem;
   font-weight: 700;
   color: var(--crm-ink);
-  overflow-wrap: anywhere;
 }
 
 .product-description {
@@ -1426,7 +1368,6 @@ onUnmounted(() => {
   }
 
   .btn-add-product,
-  .btn-dropshipping,
   .btn-reset {
     width: 100%;
   }

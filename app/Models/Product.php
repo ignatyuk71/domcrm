@@ -15,7 +15,7 @@ class Product extends Model
      */
     protected $appends = ['main_photo_url'];
 
-    protected $attributes = ['is_dropshipping' => false];
+    protected $hidden = ['is_dropshipping'];
 
     /**
      * Масово заповнювані поля
@@ -42,7 +42,6 @@ class Product extends Model
         'main_photo_path',
 
         'is_active',
-        'is_dropshipping',
     ];
 
     /**
@@ -57,7 +56,6 @@ class Product extends Model
         'sale_price' => 'decimal:2',
 
         'is_active'  => 'boolean',
-        'is_dropshipping' => 'boolean',
     ];
 
     public function category()
