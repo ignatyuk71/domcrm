@@ -27,6 +27,7 @@ class Order extends Model
         'source_id',
         'currency',
         'sale_type',
+        'is_dropshipping',
         'comment_internal',
         'search_blob',
         'external_id',
@@ -34,6 +35,7 @@ class Order extends Model
     ];
 
     protected $casts = [
+        'is_dropshipping' => 'boolean',
         'needs_review' => 'boolean',
         'status_changed_at' => 'datetime',
     ];

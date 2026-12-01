@@ -52,8 +52,10 @@ class OrderController extends Controller
         ]);
 
         $perPage = min((int) $request->get('per_page', 20), 100);
+        $baseQuery = Order::query()
+            ->when($request->boolean('is_dropshipping'), fn ($q) => $q->where('is_dropshipping', true));
 
-        $orders = Order::query()
+        $orders = (clone $baseQuery)
             ->with([
                 'customer' => fn ($q) => $q->withCount('orders'),
                 'statusRef',
@@ -132,7 +134,7 @@ class OrderController extends Controller
             ->latest('id')
             ->paginate($perPage);
 
-        $statusCounts = Order::query()
+        $statusCounts = $baseQuery
             ->whereNotNull('status_id')
             ->select('status_id', DB::raw('COUNT(*) as count'))
             ->groupBy('status_id')

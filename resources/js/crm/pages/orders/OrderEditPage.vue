@@ -46,7 +46,7 @@
               <div class="card-title-section">
                 <i class="bi bi-sliders text-primary me-2"></i>Параметри
               </div>
-              <OrderMetaBlock v-model="form.meta" v-model:tagIds="form.tag_ids" />
+              <OrderMetaBlock v-model="form.meta" v-model:tagIds="form.tag_ids" v-model:dropshipping="form.is_dropshipping" />
             </div>
           </div>
           
@@ -172,6 +172,7 @@ const props = defineProps({
 const form = reactive({
   customer: { first_name: '', last_name: '', phone: '', email: '' },
   meta: { currency: 'UAH', source: 'site', sale_type: 'retail', status: 'new', payment_status: 'unpaid' },
+  is_dropshipping: false,
   items: [],
   payment: { method: 'cod', currency: 'UAH', prepay_amount: 0, note: '' },
   // Поля доставки за замовчуванням
@@ -220,7 +221,11 @@ function showErrors(messages) {
 // Формуємо payload для відправки на сервер
 const payload = computed(() => ({
   customer: form.customer,
-  order: { ...form.meta, comment_internal: form.comment_internal },
+  order: {
+    ...form.meta,
+    comment_internal: form.comment_internal,
+    is_dropshipping: form.is_dropshipping,
+  },
   items: form.items.map(item => ({
     ...(props.initialOrderId && item.id != null ? { id: item.id } : {}),
     product_id: item.product_id ?? null,
@@ -340,6 +345,7 @@ async function loadOrder() {
   try {
     const { data } = await getOrder(props.initialOrderId);
     const order = data?.data || data || {};
+    form.is_dropshipping = order.is_dropshipping === true;
     
     // 1. Клієнт
     Object.assign(form.customer, {

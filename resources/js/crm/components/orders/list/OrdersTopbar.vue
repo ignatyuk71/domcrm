@@ -1,31 +1,35 @@
 <template>
   <header class="topbar sticky-top">
-    <div class="toolbar-header px-4 py-3">
-      <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-        
-        <div class="d-none d-md-block"></div>
-
-        <div class="d-flex align-items-center gap-2 w-100 w-md-auto">
-          <div class="search-wrapper w-100 w-md-auto">
-            <i class="bi bi-search search-icon"></i>
-            <input
-              :value="search"
-              @input="onSearch"
-              type="text"
-              class="form-control search-input"
-              :class="{ 'is-invalid': searchInvalid }"
-              :aria-invalid="searchInvalid ? 'true' : undefined"
-              aria-label="Пошук замовлень за ім’ям, телефоном, ТТН або номером замовлення"
-              placeholder="Пошук (ім’я, телефон, ТТН, № замовлення)..."
-            />
-          </div>
-
-          <a href="/orders/create" class="btn btn-create shadow-sm">
-            <i class="bi bi-plus-lg"></i>
-            <span class="d-none d-sm-inline ms-1">Створити</span>
-          </a>
-        </div>
+    <div class="toolbar-header d-flex align-items-center gap-2 px-4 py-3">
+      <div class="search-wrapper">
+        <i class="bi bi-search search-icon"></i>
+        <input
+          :value="search"
+          @input="onSearch"
+          type="text"
+          class="form-control search-input"
+          :class="{ 'is-invalid': searchInvalid }"
+          :aria-invalid="searchInvalid ? 'true' : undefined"
+          aria-label="Пошук замовлень за ім’ям, телефоном, ТТН або номером замовлення"
+          placeholder="Пошук (ім’я, телефон, ТТН, № замовлення)..."
+        />
       </div>
+
+      <button
+        type="button"
+        class="btn dropshipping-filter"
+        :class="{ 'is-active': dropshippingActive }"
+        :aria-pressed="dropshippingActive"
+        @click="emit('toggle-dropshipping')"
+      >
+        <i :class="dropshippingActive ? 'bi bi-check-lg' : 'bi bi-box-seam'" aria-hidden="true"></i>
+        Дропшипінг
+      </button>
+
+      <a href="/orders/create" class="btn btn-create flex-shrink-0 shadow-sm" aria-label="Створити замовлення">
+        <i class="bi bi-plus-lg"></i>
+        <span class="d-none d-sm-inline ms-1">Створити</span>
+      </a>
     </div>
 
     <div class="toolbar-filters px-4 pb-3">
@@ -151,6 +155,7 @@ import { computed, ref } from 'vue';
 const props = defineProps({
   search: { type: String, default: '' },
   searchInvalid: { type: Boolean, default: false },
+  dropshippingActive: { type: Boolean, default: false },
   statusChips: { type: Array, default: () => [] },
   isStatusActive: { type: Function, required: true },
   holdFilterEnabled: { type: Boolean, default: false },
@@ -158,7 +163,9 @@ const props = defineProps({
   holdFilterDays: { type: Number, default: 4 },
 });
 
-const emit = defineEmits(['update:search', 'search', 'toggle-status', 'toggle-reservation', 'toggle-hold', 'update:hold-days']);
+const emit = defineEmits([
+  'update:search', 'search', 'toggle-dropshipping', 'toggle-status', 'toggle-reservation', 'toggle-hold', 'update:hold-days',
+]);
 
 const reservationChip = computed(() => props.statusChips.find((chip) => chip.code === 'reserved'));
 const returnChip = computed(() => props.statusChips.find((chip) => chip.code === 'returned'));
@@ -226,10 +233,29 @@ const vClickOutside = {
 }
 
 /* SEARCH */
-.search-wrapper { position: relative; min-width: 280px; }
+.search-wrapper { position: relative; flex: 1 1 0; min-width: 0; }
 .search-icon { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: 0.9rem; pointer-events: none; }
 .search-input { padding-left: 38px; padding-right: 16px; height: 40px; border-radius: 12px; border: 1px solid #e2e8f0; background: #f8fafc; font-size: 0.9rem; font-weight: 500; transition: all 0.2s ease; }
 .search-input:focus { background: #fff; border-color: #6366f1; box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1); color: #1e293b; }
+
+.dropshipping-filter {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid #c7d2fe;
+  border-radius: 12px;
+  background: #fff;
+  color: #4338ca;
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dropshipping-filter:hover { background: #eef2ff; border-color: #a5b4fc; color: #3730a3; }
+.dropshipping-filter.is-active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.dropshipping-filter:focus-visible { outline: 2px solid #4f46e5; outline-offset: 2px; }
 
 /* CREATE BUTTON */
 .btn-create { height: 40px; display: flex; align-items: center; padding: 0 20px; border-radius: 12px; background: linear-gradient(135deg, #6366f1, #4f46e5); border: none; color: #fff; font-weight: 600; font-size: 0.9rem; transition: all 0.2s; white-space: nowrap; }
@@ -514,7 +540,6 @@ const vClickOutside = {
   .status-scroll-area { gap: 3px; }
 }
 @media (max-width: 768px) {
-  .search-wrapper { min-width: 0; }
   .filters-container { gap: 8px; }
   .reservation-filter { gap: 5px; padding: 4px; }
   .reservation-icon { width: 24px; height: 28px; font-size: 14px; }
@@ -544,5 +569,8 @@ const vClickOutside = {
     from { transform: translateY(100%); }
     to { transform: translateY(0); }
   }
+}
+@media (max-width: 575.98px) {
+  .dropshipping-filter, .btn-create { padding-inline: 10px; }
 }
 </style>

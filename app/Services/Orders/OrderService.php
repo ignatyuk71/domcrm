@@ -10,6 +10,7 @@ use App\Models\OrderSource;
 use App\Models\Status;
 use App\Models\Tag;
 use App\Support\PhoneNormalizer;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -76,6 +77,7 @@ class OrderService
                 'manager_id' => $managerId,
                 'currency' => $data['order']['currency'] ?? 'UAH',
                 'sale_type' => $data['order']['sale_type'] ?? 'retail',
+                'is_dropshipping' => $data['order']['is_dropshipping'] ?? false,
                 'comment_internal' => $data['order']['comment_internal'] ?? null,
                 // ДОДАНО: передаємо ТТН у пошуковий блоб
                 'search_blob' => $this->buildSearchBlob($customer, $data['delivery']['ttn'] ?? null),
@@ -176,6 +178,7 @@ class OrderService
                 'customer_id' => $customer->id,
                 'currency' => $data['order']['currency'] ?? 'UAH',
                 'sale_type' => $data['order']['sale_type'] ?? 'retail',
+                ...Arr::only($data['order'] ?? [], ['is_dropshipping']),
                 'comment_internal' => $data['order']['comment_internal'] ?? null,
                 // ДОДАНО: передаємо ТТН у пошуковий блоб
                 'search_blob' => $this->buildSearchBlob($customer, $data['delivery']['ttn'] ?? null),

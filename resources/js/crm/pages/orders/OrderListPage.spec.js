@@ -110,6 +110,36 @@ describe('універсальний пошук замовлень', () => {
     expect(listOrders.mock.calls.at(-1)[0].search).toBeUndefined();
   });
 
+  it('вмикає фільтр дропшипінгу після пошуку та зберігає його під час пагінації', async () => {
+    vi.useFakeTimers();
+    listOrders.mockResolvedValue(result(1));
+    const input = mountSearch();
+    await flushPromises();
+    const filter = wrapper.get('button.dropshipping-filter');
+    expect(input.element.closest('.search-wrapper').nextElementSibling).toBe(filter.element);
+    expect(filter.attributes('aria-pressed')).toBe('false');
+    expect(listOrders.mock.lastCall[0].is_dropshipping).toBeUndefined();
+
+    wrapper.findComponent(OrdersPagination).vm.$emit('change-page', 3);
+    await flushPromises();
+    expect(listOrders.mock.lastCall[0].page).toBe(3);
+    await filter.trigger('click');
+    expect(filter.attributes('aria-pressed')).toBe('true');
+    expect(listOrders.mock.lastCall[0]).toMatchObject({ is_dropshipping: 1, page: 1 });
+
+    await input.setValue('Гордієнко');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(listOrders.mock.lastCall[0]).toMatchObject({ search: 'Гордієнко', is_dropshipping: 1, page: 1 });
+
+    wrapper.findComponent(OrdersPagination).vm.$emit('change-page', 2);
+    await flushPromises();
+    expect(listOrders.mock.lastCall[0]).toMatchObject({ search: 'Гордієнко', is_dropshipping: 1, page: 2 });
+
+    await filter.trigger('click');
+    expect(filter.attributes('aria-pressed')).toBe('false');
+    expect(listOrders.mock.lastCall[0]).toMatchObject({ search: 'Гордієнко', is_dropshipping: undefined, page: 1 });
+  });
+
   it('старі відповіді не замінюють нові результати, пагінацію та лічильники', async () => {
     vi.useFakeTimers();
     const older = deferred();

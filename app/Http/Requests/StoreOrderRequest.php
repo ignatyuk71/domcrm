@@ -36,6 +36,7 @@ class StoreOrderRequest extends FormRequest
             'order.currency' => ['required', 'string', 'max:3'],
             // nullable для сумісності зі старими інтеграціями; сервіс підставить retail.
             'order.sale_type' => ['nullable', 'in:retail,wholesale'],
+            'order.is_dropshipping' => ['sometimes', 'boolean'],
             'order.comment_internal' => ['nullable', 'string'],
 
             'items' => ['required', 'array', 'list', 'min:1'],

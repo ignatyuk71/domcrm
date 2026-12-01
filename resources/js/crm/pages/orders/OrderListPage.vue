@@ -25,6 +25,7 @@
     <OrdersTopbar
       v-model:search="filters.search"
       :search-invalid="searchInvalid"
+      :dropshipping-active="filters.is_dropshipping"
       :status-chips="statusChips"
       :is-status-active="isStatusActive"
       :hold-filter-enabled="true"
@@ -32,6 +33,7 @@
       :hold-filter-days="holdFilterDays"
       :hold-filter-options="holdFilterOptions"
       @search="handleSearch"
+      @toggle-dropshipping="toggleDropshippingFilter"
       @toggle-status="toggleStatus"
       @toggle-reservation="toggleReservation"
       @toggle-hold="toggleHoldFilter"
@@ -123,7 +125,15 @@ const statusCounts = ref({});
 const holdFilterOptions = [3, 4, 5, 6];
 const holdFilterDays = ref(3);
 const holdFilterActive = ref(false);
-const filters = reactive({ search: '', statuses: [], payment_status: '', delivery_hold_days: null, page: 1, per_page: 30 });
+const filters = reactive({
+  search: '',
+  is_dropshipping: false,
+  statuses: [],
+  payment_status: '',
+  delivery_hold_days: null,
+  page: 1,
+  per_page: 30,
+});
 const perPageOptions = [15, 30, 60];
 let searchTimer;
 let listRequestId = 0;
@@ -308,6 +318,7 @@ async function fetchData() {
     page: filters.page,
     per_page: filters.per_page,
     search: filters.search || undefined,
+    is_dropshipping: filters.is_dropshipping ? 1 : undefined,
     // Статуси передаємо рядком, щоб серіалізація масиву не впливала на фільтрацію.
     status_ids: filters.statuses?.length ? filters.statuses.join(',') : undefined,
     payment_status: filters.payment_status || undefined,
@@ -469,6 +480,12 @@ function updatePerPage(value) {
 function toggleHoldFilter() {
   holdFilterActive.value = !holdFilterActive.value;
   filters.delivery_hold_days = holdFilterActive.value ? holdFilterDays.value : null;
+  filters.page = 1;
+  fetchData();
+}
+
+function toggleDropshippingFilter() {
+  filters.is_dropshipping = !filters.is_dropshipping;
   filters.page = 1;
   fetchData();
 }

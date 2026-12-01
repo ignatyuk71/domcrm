@@ -39,6 +39,15 @@
       </div>
     </div>
 
+    <label class="dropshipping-toggle">
+      <span class="dropshipping-label">Дропшипінг</span>
+      <input v-model="dropshipping" class="visually-hidden" type="checkbox" role="switch">
+      <span class="dropshipping-track" aria-hidden="true">
+        <i class="bi bi-dash dropshipping-off-icon"></i>
+        <i class="bi bi-check2 dropshipping-on-icon"></i>
+      </span>
+    </label>
+
     <div class="row g-2">
       <div class="col-6">
         <label class="info-label mb-1">Статус</label>
@@ -177,6 +186,7 @@ import { getStatusStyle } from '@/crm/utils/orderDisplay';
 const props = defineProps({ errors: { type: Object, default: () => ({}) } });
 const model = defineModel({ type: Object, default: () => ({ id: '', source: 'site', sale_type: 'retail', status: 'new', payment_status: 'unpaid' }) });
 const tagModel = defineModel('tagIds', { type: Array, default: () => [] });
+const dropshipping = defineModel('dropshipping', { type: Boolean, default: false });
 
 const local = reactive({ ...model.value });
 const tags = ref([]);
@@ -387,6 +397,82 @@ onMounted(async () => {
   border-radius: 6px;
   display: flex; align-items: center; justify-content: center;
   font-size: 0.8rem;
+}
+
+.dropshipping-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 44px;
+  color: #334155;
+  cursor: pointer;
+}
+.dropshipping-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.dropshipping-track {
+  position: relative;
+  flex: 0 0 48px;
+  height: 26px;
+  margin-left: auto;
+  border: 1px solid #aebacc;
+  border-radius: 999px;
+  background-color: #e2e8f0;
+  box-shadow: inset 0 1px 2px rgb(15 23 42 / 9%);
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+.dropshipping-track::before {
+  content: '';
+  position: absolute;
+  inset: 2px auto auto 2px;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 30%);
+  transition: transform 200ms cubic-bezier(0.2, 0.75, 0.3, 1);
+}
+.dropshipping-track i {
+  position: absolute;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  font-size: 13px;
+  line-height: 1;
+  transition: opacity 150ms ease;
+}
+.dropshipping-off-icon {
+  right: 5px;
+  color: #475569;
+}
+.dropshipping-on-icon {
+  left: 5px;
+  color: #fff;
+  opacity: 0;
+}
+.dropshipping-toggle input:checked + .dropshipping-track {
+  border-color: #4338ca;
+  background-color: #4f46e5;
+}
+.dropshipping-toggle input:checked + .dropshipping-track::before {
+  transform: translateX(22px);
+}
+.dropshipping-toggle input:checked + .dropshipping-track .dropshipping-off-icon {
+  opacity: 0;
+}
+.dropshipping-toggle input:checked + .dropshipping-track .dropshipping-on-icon {
+  opacity: 1;
+}
+.dropshipping-toggle input:focus-visible + .dropshipping-track {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dropshipping-track, .dropshipping-track::before, .dropshipping-track i {
+    transition: none;
+  }
 }
 
 /* Status Cards */
