@@ -9,6 +9,8 @@
   import FiscalBlock from '@/crm/components/orders/list/FiscalBlock.vue';
   import DeliveryStatusLabel from '@/crm/components/orders/list/DeliveryStatusLabel.vue';
   import ProductPhotoModal from '@/crm/components/ui/ProductPhotoModal.vue';
+  import DropshippingDispatchModal from './DropshippingDispatchModal.vue';
+  import { macDispatchSource, useMacDispatchLink } from '@/crm/composables/useMacDispatchLink';
   import OrderTagPicker from '@/crm/components/orders/list/OrderTagPicker.vue';
   import OrderStatusPicker from '@/crm/components/orders/list/OrderStatusPicker.vue';
   import OrderPaymentStatusPicker from '@/crm/components/orders/list/OrderPaymentStatusPicker.vue';
@@ -33,6 +35,27 @@
   ]);
 
   const paymentTotals = computed(() => paymentSummary(props.order));
+  const dispatchOpen = ref(false);
+  const dispatchTrigger = ref(null);
+  const macSource = macDispatchSource();
+  const dispatchBlockedReason = computed(() => {
+    const order = props.order;
+    if (['returned', 'cancelled'].includes(order.status_key)) {
+      return 'Відправлення недоступне для поверненого або скасованого замовлення.';
+    }
+    const hasTtn = Boolean(String(order.ttn || '').trim());
+    if (!canCreateTtn(order)) {
+      return hasTtn ? 'Підтвердьте замовлення.' : 'Підтвердьте замовлення та створіть ТТН.';
+    }
+    return hasTtn ? '' : 'Створіть ТТН.';
+  });
+  watch([() => props.order.id, () => props.order.ttn, () => props.order.is_dropshipping, dispatchBlockedReason], () => {
+    dispatchOpen.value = false;
+  });
+  const macOrder = computed(() => macSource && props.order.is_dropshipping && !dispatchBlockedReason.value
+    ? `${props.order.id}:${props.order.ttn}` : '');
+  const { url: macUrl, busy: macBusy, error: macError, prepare: prepareMac, activate: activateMac, reset: resetMac } =
+    useMacDispatchLink(computed(() => props.order.id), macOrder, dispatchTrigger, dispatchOpen, macSource);
 
   const requestTtn = () => {
     if (props.order.loadingTtn || props.order.ttn) return;
@@ -225,6 +248,28 @@
                   <a :href="`tg://resolve?phone=${cleanPhone}`" class="btn-social btn-telegram"> 
                     <i class="bi bi-telegram"></i> Telegram
                   </a>
+                </div>
+
+                <div v-if="order.is_dropshipping" ref="dispatchTrigger" class="drop-dispatch">
+                  <a v-if="macUrl && !dispatchBlockedReason" class="drop-dispatch-button" :href="macUrl"
+                    aria-haspopup="dialog" rel="noreferrer" @click.stop="activateMac($event); dispatchOpen = true">
+                    <i class="bi bi-send" aria-hidden="true"></i> Відправити дроперу
+                  </a>
+                  <button
+                    v-else
+                    type="button"
+                    class="drop-dispatch-button"
+                    aria-haspopup="dialog"
+                    :disabled="Boolean(dispatchBlockedReason) || macBusy"
+                    :aria-describedby="dispatchBlockedReason ? `drop-dispatch-reason-${order.id}` : undefined"
+                    @click.stop="dispatchOpen = true"
+                  >
+                    <i :class="dispatchBlockedReason ? 'bi bi-lock' : 'bi bi-send'" aria-hidden="true"></i>
+                    {{ macBusy ? 'Готуємо вкладення…' : 'Відправити дроперу' }}
+                  </button>
+                  <small v-if="dispatchBlockedReason" :id="`drop-dispatch-reason-${order.id}`" class="drop-dispatch-reason">
+                    {{ dispatchBlockedReason }}
+                  </small>
                 </div>
   
                 <div class="contact-item" v-if="order.email">
@@ -505,6 +550,18 @@
       </div>
     </div>
     <ProductPhotoModal v-if="selectedPhoto" :key="selectedPhoto.src" :src="selectedPhoto.src" :alt="selectedPhoto.alt" @close="selectedPhoto = null" />
+    <DropshippingDispatchModal
+      v-if="dispatchOpen && order.is_dropshipping && !dispatchBlockedReason"
+      :key="order.id"
+      :order="order"
+      :mac-url="macUrl"
+      :mac-busy="macBusy"
+      :mac-error="macError"
+      @prepare-mac="prepareMac"
+      @activate-mac="activateMac"
+      @contact-changed="resetMac"
+      @close="dispatchOpen = false"
+    />
   </template>
   
   <style scoped>
@@ -602,6 +659,27 @@
   .btn-viber { background: #ede9f6; color: #675dae; border: 1px solid #dcd6ef; }
   /* TELEGRAM */
   .btn-telegram { background: #e0f2fe; color: #0284c7; border: 1px solid #bae6fd; }
+
+  .drop-dispatch { display: grid; gap: 5px; }
+  .drop-dispatch-button {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 6px 12px;
+    border: 1px solid #4338ca;
+    border-radius: 7px;
+    background: #4f46e5;
+    color: #fff;
+    text-decoration: none;
+    font-size: .82rem;
+    font-weight: 600;
+  }
+  .drop-dispatch-button:not(:disabled):hover { background: #4338ca; color: #fff; }
+  .drop-dispatch-button:focus-visible { outline: 2px solid #4338ca; outline-offset: 2px; }
+  .drop-dispatch-button:disabled { background: #e9edf3; border-color: #dce2e9; color: #58667b; }
+  .drop-dispatch-reason { font-size: .75rem; line-height: 1.4; color: #526174; }
   
   
   /* COMMENT */

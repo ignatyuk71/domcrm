@@ -7,6 +7,9 @@ use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\TagController;
 use App\Http\Controllers\StatusController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\DropshippingDispatchController;
+use App\Http\Controllers\DropshippingItemPhotoController;
+use App\Http\Controllers\DropshippingMacHandoffController;
 use App\Http\Controllers\NovaPoshtaController;
 use App\Http\Controllers\OrderSourceController;
 use App\Http\Controllers\AiGalleryController;
@@ -52,6 +55,13 @@ Route::get('/', function () {
 Route::view('/privacy-policy', 'privacy')->name('privacy');
 Route::view('/terms-of-use', 'terms-of-use')->name('terms-of-use');
 
+
+// Помічник Mac погашає одноразовий токен окремо від браузерної сесії.
+foreach (['local' => 'local/dropshipping', 'production' => 'dropshipping'] as $source => $prefix) {
+    Route::post($prefix.'/mac-handoff/redeem', [DropshippingMacHandoffController::class, 'redeem'])
+        ->defaults('source', $source)->withoutMiddleware('web')
+        ->middleware('throttle:30,1,dropshipping-redeem')->name('dropshipping.mac-handoff.redeem.'.$source);
+}
 
 Route::middleware(['auth', 'verified', 'role:owner,operator,packer'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
@@ -155,6 +165,16 @@ Route::middleware('auth')->group(function () {
         Route::get('/orders/{order}/print-ttn', 'printTTN')->name('orders.printTTN');
         Route::post('/orders/{order}/track-delivery', 'trackDelivery')->name('orders.trackDelivery');
     });
+
+    Route::middleware('role:owner,operator')->prefix('orders/{order}/dropshipping')
+        ->name('orders.dropshipping.')->controller(DropshippingDispatchController::class)->group(function () {
+            Route::get('waybill.pdf', 'waybill')->name('waybill');
+            Route::post('mac-handoff', [DropshippingMacHandoffController::class, 'issue'])
+                ->middleware('throttle:15,1,dropshipping-issue')->name('mac-handoff');
+            Route::get('items/{item}/photo', [DropshippingItemPhotoController::class, '__invoke'])->name('items.photo');
+            Route::get('recipient', 'recipient')->name('recipient');
+            Route::put('recipient', 'updateRecipient')->middleware('role:owner')->name('recipient.update');
+        });
 
     // --- КЛІЄНТИ (Customers) ---
     Route::middleware('role:owner,operator')->group(function () {

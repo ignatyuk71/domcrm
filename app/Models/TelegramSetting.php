@@ -27,6 +27,27 @@ class TelegramSetting extends Model
         return static::find(1) ?? new static(['enabled' => false]);
     }
 
+    public static function dropshippingContact(): ?string
+    {
+        $contact = static::query()->whereKey(1)->value('dropshipping_contact') ?? config('services.dropshipping.contact');
+
+        return static::normalizeDropshippingContact((string) $contact);
+    }
+
+    public static function normalizeDropshippingContact(string $value): ?string
+    {
+        $value = trim($value);
+        if (preg_match('~^(?:https://)?t\.me/([a-z0-9_+]+)/?$~iD', $value, $link)) {
+            $value = $link[1];
+        }
+        if (preg_match('/^@?([a-z][a-z0-9_]{3,31})$/iD', $value, $username)) {
+            return '@'.$username[1];
+        }
+        $phone = preg_replace('/[ ()-]/', '', $value);
+
+        return preg_match('/^\+[1-9][0-9]{6,14}$/D', $phone) ? $phone : null;
+    }
+
     public function allows(string $type): bool
     {
         return $this->enabled && $this->verified_at && $this->bot_token && $this->chat_id
