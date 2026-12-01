@@ -45,6 +45,7 @@ class ProductController extends Controller
                         $query->where('category', $category);
                     }
                 })
+                ->when($request->boolean('is_dropshipping'), fn ($query) => $query->where('is_dropshipping', true))
                 ->orderByDesc('id')
                 ->paginate($perPage);
             return response()->json($products);
@@ -99,6 +100,11 @@ class ProductController extends Controller
 
             return $product;
         });
+
+        if ($request->header('X-Product-Form') === '1') {
+            $request->session()->flash('success', 'Товар додано.');
+        }
+
         return response()->json(['data' => $product], 201);
     }
 
@@ -124,6 +130,10 @@ class ProductController extends Controller
 
         if (($data['main_photo_path'] ?? null) !== null && $data['main_photo_path'] !== $previousPhotoPath) {
             $this->deletePhotoIfUnused($previousPhotoPath);
+        }
+
+        if ($request->header('X-Product-Form') === '1') {
+            $request->session()->flash('success', 'Зміни товару збережено.');
         }
 
         return response()->json(['data' => $product]);
@@ -237,6 +247,7 @@ class ProductController extends Controller
             'sku' => ['nullable', 'string', 'max:64'],
             'stock_qty' => ['nullable', 'integer', 'min:0'],
             'min_stock' => ['nullable', 'integer', 'min:0'],
+            'is_dropshipping' => ['sometimes', 'boolean'],
             'description' => ['nullable', 'string'],
             'main_photo' => ['nullable', 'image', 'max:5120'], // до 5 МБ
             'variants' => ['nullable', 'array', 'list'],
