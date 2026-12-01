@@ -15,8 +15,6 @@ class Product extends Model
      */
     protected $appends = ['main_photo_url'];
 
-    protected $hidden = ['is_dropshipping'];
-
     /**
      * Масово заповнювані поля
      */
