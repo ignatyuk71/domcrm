@@ -1,27 +1,21 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useId, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useId } from 'vue';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import http from '@/crm/api/http';
 import Toast from '@/crm/components/ui/Toast.vue';
-import { macDispatchSource } from '@/crm/composables/useMacDispatchLink';
 import { useToast } from '@/crm/composables/useToast';
 
 const props = defineProps({
   order: { type: Object, required: true },
-  macUrl: { type: String, default: '' },
-  macBusy: { type: Boolean, default: false },
-  macError: { type: String, default: '' },
 });
-const emit = defineEmits(['close', 'prepare-mac', 'activate-mac', 'contact-changed']);
+const emit = defineEmits(['close']);
 const dialog = shallowRef(null);
 const titleId = useId();
 const dialogId = `dispatch-dialog-${titleId}`;
 const baseUrl = computed(() => `/orders/${props.order.id}/dropshipping`);
 const documentUrl = computed(() => `${baseUrl.value}/waybill.pdf`);
 const recipient = ref(null);
-const macHelperEnabled = macDispatchSource();
 const editingContact = ref(false);
-const showMacHelper = computed(() => macHelperEnabled && recipient.value?.contact?.startsWith('@') && !editingContact.value);
 const contactDraft = ref('');
 const contactInvalid = ref(false);
 const savingContact = ref(false);
@@ -32,10 +26,6 @@ const failedPhotos = reactive(new Set());
 const loading = ref(true);
 const controller = new AbortController();
 const { toast, showToast, closeToast, runAction } = useToast();
-watch(() => showMacHelper.value && props.macError, (message) => {
-  if (message) showToast({ type: 'error', title: 'Підготовка вкладень на Mac', messages: [message],
-    actionLabel: 'Повторити', onAction: () => emit('prepare-mac') });
-});
 const showContactForm = computed(() => recipient.value?.can_edit && (!recipient.value.contact || editingContact.value));
 const chat = computed(() => {
   const contact = recipient.value?.contact;
@@ -151,7 +141,6 @@ async function saveContact() {
   try {
     const { data } = await http.put(`${baseUrl.value}/recipient`, { contact }, { signal: controller.signal });
     recipient.value = data;
-    emit('contact-changed');
     editingContact.value = false;
     if (!toast.show || toast.type !== 'error' || contactInvalid.value) {
       showToast({ type: 'success', title: 'Контакт збережено', messages: [data.contact] });
@@ -259,17 +248,10 @@ onBeforeUnmount(() => {
         </div>
 
         <footer class="dispatch-footer">
-          <small v-if="showMacHelper">Застосунок для Mac підготує вкладення. «Надіслати» ви натискаєте у Telegram.</small>
-          <small v-else>Збережіть фото й PDF, відкрийте чат і прикріпіть обидва файли до чернетки.</small>
+          <small>Збережіть фото й PDF, відкрийте чат і прикріпіть обидва файли до чернетки.</small>
           <div class="dispatch-actions">
             <button type="button" class="btn btn-light" :disabled="savingContact" @click="dismiss">Закрити</button>
-            <template v-if="showMacHelper">
-              <a v-if="macUrl" class="btn dispatch-send" :href="macUrl" rel="noreferrer" @click="emit('activate-mac', $event)">Відкрити застосунок</a>
-              <button v-else type="button" class="btn dispatch-send" :disabled="macBusy" @click="emit('prepare-mac')">
-                {{ macBusy ? 'Готуємо вкладення…' : 'Підготувати вкладення на Mac' }}
-              </button>
-            </template>
-            <a v-else-if="chat" class="btn dispatch-send" :href="chat.app" rel="noopener noreferrer"><i class="bi bi-telegram" aria-hidden="true"></i>Відкрити чат у Telegram</a>
+            <a v-if="chat" class="btn dispatch-send" :href="chat.app" rel="noopener noreferrer"><i class="bi bi-telegram" aria-hidden="true"></i>Відкрити чат у Telegram</a>
             <button v-else type="button" class="btn dispatch-send" disabled><i class="bi bi-telegram" aria-hidden="true"></i>Відкрити чат у Telegram</button>
           </div>
         </footer>

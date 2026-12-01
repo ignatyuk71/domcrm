@@ -33,44 +33,10 @@ beforeEach(() => {
 });
 afterEach(() => {
   wrapper?.unmount();
-  document.head.querySelector('meta[name="dropshipping-mac-helper"]')?.remove();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
-function enableMacHelper() {
-  vi.stubGlobal('navigator', { platform: 'MacIntel', maxTouchPoints: 0 });
-  const flag = document.createElement('meta');
-  flag.name = 'dropshipping-mac-helper';
-  flag.content = 'local';
-  document.head.append(flag);
-  return vi.spyOn(window.location, 'assign').mockImplementation(() => {});
-}
-
 describe('Відправити дроперу', () => {
-  it('зберігає явний клік для відкриття застосунку й дозволяє підготувати наступну чернетку', async () => {
-    const launch = enableMacHelper();
-    await open();
-    expect(http.post).not.toHaveBeenCalled();
-    await view.get('.dispatch-send').trigger('click');
-    expect(wrapper.emitted('prepare-mac')).toHaveLength(1);
-    const macUrl = 'domcrm-drop://prepare?token=' + 'e'.repeat(64);
-    await wrapper.setProps({ macUrl });
-    expect(view.get('a.dispatch-send').attributes('href')).toBe(macUrl);
-    expect(launch).not.toHaveBeenCalled();
-    await view.get('.edit-contact').trigger('click');
-    expect(view.find('a.dispatch-send').exists()).toBe(false);
-  });
-
-  it('пропонує повторити підготовку після помилки', async () => {
-    enableMacHelper();
-    await open();
-    await wrapper.setProps({ macError: 'Не вдалося підготувати вкладення.' });
-    expect(view.get('[role="alert"]').text()).toContain('Повторити');
-    wrapper.getComponent(Toast).vm.$emit('action');
-    expect(wrapper.emitted('prepare-mac')).toHaveLength(1);
-  });
-
   it('показує фото й PDF як вкладення та готує прямий чат з чернеткою', async () => {
     await open();
     expect(view.get('dialog').attributes('open')).toBeDefined();

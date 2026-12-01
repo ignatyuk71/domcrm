@@ -65,7 +65,6 @@ return [
 
     'dropshipping' => [
         'preview' => env('DROPSHIPPING_LOCAL_PREVIEW', false),
-        'mac_helper' => env('DROPSHIPPING_MAC_HELPER', false),
         'contact' => env('DROPSHIPPING_TELEGRAM_CONTACT'),
     ],
 

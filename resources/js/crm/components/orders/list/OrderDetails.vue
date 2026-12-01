@@ -10,7 +10,6 @@
   import DeliveryStatusLabel from '@/crm/components/orders/list/DeliveryStatusLabel.vue';
   import ProductPhotoModal from '@/crm/components/ui/ProductPhotoModal.vue';
   import DropshippingDispatchModal from './DropshippingDispatchModal.vue';
-  import { macDispatchSource, useMacDispatchLink } from '@/crm/composables/useMacDispatchLink';
   import OrderTagPicker from '@/crm/components/orders/list/OrderTagPicker.vue';
   import OrderStatusPicker from '@/crm/components/orders/list/OrderStatusPicker.vue';
   import OrderPaymentStatusPicker from '@/crm/components/orders/list/OrderPaymentStatusPicker.vue';
@@ -36,8 +35,6 @@
 
   const paymentTotals = computed(() => paymentSummary(props.order));
   const dispatchOpen = ref(false);
-  const dispatchTrigger = ref(null);
-  const macSource = macDispatchSource();
   const dispatchBlockedReason = computed(() => {
     const order = props.order;
     if (['returned', 'cancelled'].includes(order.status_key)) {
@@ -52,11 +49,6 @@
   watch([() => props.order.id, () => props.order.ttn, () => props.order.is_dropshipping, dispatchBlockedReason], () => {
     dispatchOpen.value = false;
   });
-  const macOrder = computed(() => macSource && props.order.is_dropshipping && !dispatchBlockedReason.value
-    ? `${props.order.id}:${props.order.ttn}` : '');
-  const { url: macUrl, busy: macBusy, error: macError, prepare: prepareMac, activate: activateMac, reset: resetMac } =
-    useMacDispatchLink(computed(() => props.order.id), macOrder, dispatchTrigger, dispatchOpen, macSource);
-
   const requestTtn = () => {
     if (props.order.loadingTtn || props.order.ttn) return;
     emit(canCreateTtn(props.order) ? 'generate-ttn' : 'ttn-blocked');
@@ -250,22 +242,17 @@
                   </a>
                 </div>
 
-                <div v-if="order.is_dropshipping" ref="dispatchTrigger" class="drop-dispatch">
-                  <a v-if="macUrl && !dispatchBlockedReason" class="drop-dispatch-button" :href="macUrl"
-                    aria-haspopup="dialog" rel="noreferrer" @click.stop="activateMac($event); dispatchOpen = true">
-                    <i class="bi bi-send" aria-hidden="true"></i> Відправити дроперу
-                  </a>
+                <div v-if="order.is_dropshipping" class="drop-dispatch">
                   <button
-                    v-else
                     type="button"
                     class="drop-dispatch-button"
                     aria-haspopup="dialog"
-                    :disabled="Boolean(dispatchBlockedReason) || macBusy"
+                    :disabled="Boolean(dispatchBlockedReason)"
                     :aria-describedby="dispatchBlockedReason ? `drop-dispatch-reason-${order.id}` : undefined"
                     @click.stop="dispatchOpen = true"
                   >
                     <i :class="dispatchBlockedReason ? 'bi bi-lock' : 'bi bi-send'" aria-hidden="true"></i>
-                    {{ macBusy ? 'Готуємо вкладення…' : 'Відправити дроперу' }}
+                    Відправити дроперу
                   </button>
                   <small v-if="dispatchBlockedReason" :id="`drop-dispatch-reason-${order.id}`" class="drop-dispatch-reason">
                     {{ dispatchBlockedReason }}
@@ -554,12 +541,6 @@
       v-if="dispatchOpen && order.is_dropshipping && !dispatchBlockedReason"
       :key="order.id"
       :order="order"
-      :mac-url="macUrl"
-      :mac-busy="macBusy"
-      :mac-error="macError"
-      @prepare-mac="prepareMac"
-      @activate-mac="activateMac"
-      @contact-changed="resetMac"
       @close="dispatchOpen = false"
     />
   </template>

@@ -9,6 +9,15 @@ export default defineConfig({
             '@': path.resolve(__dirname, 'resources/js'),
         },
     },
+    build: {
+        rollupOptions: {
+            output: {
+                assetFileNames: ({ names }) => names.includes('pdf.worker.min.mjs')
+                    ? 'assets/[name]-[hash].js'
+                    : 'assets/[name]-[hash].[ext]',
+            },
+        },
+    },
     plugins: [
         vue(),
         laravel({
