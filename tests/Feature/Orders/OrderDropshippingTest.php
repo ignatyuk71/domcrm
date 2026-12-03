@@ -3,6 +3,7 @@
 namespace Tests\Feature\Orders;
 
 use App\Models\Order;
+use App\Models\Product;
 use App\Models\Status;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -86,6 +87,25 @@ class OrderDropshippingTest extends TestCase
             ->assertOk()
             ->assertJsonPath('total', 2)
             ->assertJsonPath('data.0.id', $first->id);
+    }
+
+    public function test_list_and_details_include_line_purchase_price_and_catalog_fallback(): void
+    {
+        $status = Status::create(['name' => 'Підтверджено', 'code' => 'drop_price_test', 'type' => 'order']);
+        $order = $this->createOrder('DROP-COST', $status, true);
+        $product = Product::create(['title' => 'Капці', 'cost_price' => 28.75, 'currency' => 'EUR']);
+        $order->items()->create([
+            'product_id' => $product->id, 'product_title' => $product->title,
+            'qty' => 2, 'price' => 70, 'total' => 140, 'cost_price' => 24.50,
+        ]);
+
+        $list = $this->getJson('/orders/list')->assertOk()->json('data.0.items.0');
+        $detail = $this->getJson("/orders/{$order->id}")->assertOk()->json('data.items.0');
+        foreach ([$list, $detail] as $item) {
+            $this->assertEquals(24.50, $item['cost_price']);
+            $this->assertEquals(28.75, $item['product']['cost_price']);
+            $this->assertSame('EUR', $item['product']['currency']);
+        }
     }
 
     private function createOrder(string $number, Status $status, bool $isDropshipping): Order

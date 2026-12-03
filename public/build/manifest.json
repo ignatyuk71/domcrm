@@ -36,8 +36,8 @@
     "file": "assets/runtime-dom.esm-bundler-eBrbBLDK.js",
     "name": "runtime-dom.esm-bundler"
   },
-  "_workTimeApi-BqioxTlT.js": {
-    "file": "assets/workTimeApi-BqioxTlT.js",
+  "_workTimeApi-CrYFHix7.js": {
+    "file": "assets/workTimeApi-CrYFHix7.js",
     "name": "workTimeApi",
     "imports": [
       "resources/js/crm/index.js"
@@ -151,7 +151,7 @@
     ]
   },
   "resources/js/crm/index.js": {
-    "file": "assets/index-CzX9ogUh.js",
+    "file": "assets/index-qQYzAqHW.js",
     "name": "index",
     "src": "resources/js/crm/index.js",
     "isEntry": true,
@@ -173,14 +173,14 @@
       "resources/js/crm/pages/marketing/MarketResearchPage.vue"
     ],
     "css": [
-      "assets/index-C1uQGSFq.css"
+      "assets/index-CLeommcp.css"
     ],
     "assets": [
       "assets/pdf.worker.min-Dr1KORA9.js"
     ]
   },
   "resources/js/crm/pages/analytics/SalesAnalyticsPage.vue": {
-    "file": "assets/SalesAnalyticsPage-CNZRCtKg.js",
+    "file": "assets/SalesAnalyticsPage-MuX1IVc3.js",
     "name": "SalesAnalyticsPage",
     "src": "resources/js/crm/pages/analytics/SalesAnalyticsPage.vue",
     "isDynamicEntry": true,
@@ -196,7 +196,7 @@
     ]
   },
   "resources/js/crm/pages/costs/ProductionCostPage.vue": {
-    "file": "assets/ProductionCostPage-BbSKmIev.js",
+    "file": "assets/ProductionCostPage-DZpXx9MC.js",
     "name": "ProductionCostPage",
     "src": "resources/js/crm/pages/costs/ProductionCostPage.vue",
     "isDynamicEntry": true,
@@ -214,7 +214,7 @@
     ]
   },
   "resources/js/crm/pages/expenses/ExpensesPage.vue": {
-    "file": "assets/ExpensesPage-BzmqmRf-.js",
+    "file": "assets/ExpensesPage-COnnuJSa.js",
     "name": "ExpensesPage",
     "src": "resources/js/crm/pages/expenses/ExpensesPage.vue",
     "isDynamicEntry": true,
@@ -230,7 +230,7 @@
     ]
   },
   "resources/js/crm/pages/finance/NovaPayPage.vue": {
-    "file": "assets/NovaPayPage-tAMIdjx5.js",
+    "file": "assets/NovaPayPage-Gcnsu5dr.js",
     "name": "NovaPayPage",
     "src": "resources/js/crm/pages/finance/NovaPayPage.vue",
     "isDynamicEntry": true,
@@ -245,7 +245,7 @@
     ]
   },
   "resources/js/crm/pages/inventory/SoleInventoryPage.vue": {
-    "file": "assets/SoleInventoryPage-CbMGeHR6.js",
+    "file": "assets/SoleInventoryPage-C5AegJsC.js",
     "name": "SoleInventoryPage",
     "src": "resources/js/crm/pages/inventory/SoleInventoryPage.vue",
     "isDynamicEntry": true,
@@ -260,7 +260,7 @@
     ]
   },
   "resources/js/crm/pages/marketing/MarketResearchPage.vue": {
-    "file": "assets/MarketResearchPage-DfM15wuy.js",
+    "file": "assets/MarketResearchPage-Cy9ocE2G.js",
     "name": "MarketResearchPage",
     "src": "resources/js/crm/pages/marketing/MarketResearchPage.vue",
     "isDynamicEntry": true,
@@ -275,7 +275,7 @@
     ]
   },
   "resources/js/crm/pages/settings/SettingsTelegramPage.vue": {
-    "file": "assets/SettingsTelegramPage-BNjPH4vt.js",
+    "file": "assets/SettingsTelegramPage-PNri1LK_.js",
     "name": "SettingsTelegramPage",
     "src": "resources/js/crm/pages/settings/SettingsTelegramPage.vue",
     "isDynamicEntry": true,
@@ -290,7 +290,7 @@
     ]
   },
   "resources/js/crm/pages/settings/SettingsWorkPayrollPage.vue": {
-    "file": "assets/SettingsWorkPayrollPage-BoO3JOYn.js",
+    "file": "assets/SettingsWorkPayrollPage-J4zVJAGW.js",
     "name": "SettingsWorkPayrollPage",
     "src": "resources/js/crm/pages/settings/SettingsWorkPayrollPage.vue",
     "isDynamicEntry": true,
@@ -298,7 +298,7 @@
       "_runtime-dom.esm-bundler-eBrbBLDK.js",
       "_Toast-DZG9-23Y.js",
       "resources/js/crm/index.js",
-      "_workTimeApi-BqioxTlT.js",
+      "_workTimeApi-CrYFHix7.js",
       "_index-BXicX9F6.js"
     ],
     "css": [
@@ -306,13 +306,13 @@
     ]
   },
   "resources/js/crm/pages/work-time/WorkTimePage.vue": {
-    "file": "assets/WorkTimePage-LeGtn4su.js",
+    "file": "assets/WorkTimePage-Cob2Q3MS.js",
     "name": "WorkTimePage",
     "src": "resources/js/crm/pages/work-time/WorkTimePage.vue",
     "isDynamicEntry": true,
     "imports": [
       "_runtime-dom.esm-bundler-eBrbBLDK.js",
-      "_workTimeApi-BqioxTlT.js",
+      "_workTimeApi-CrYFHix7.js",
       "_Toast-DZG9-23Y.js",
       "resources/js/crm/index.js",
       "_index-BXicX9F6.js"

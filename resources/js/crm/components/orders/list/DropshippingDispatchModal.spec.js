@@ -74,6 +74,27 @@ describe('Відправити дроперу', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:label');
   });
 
+  it('показує закупівельну ціну кожного товару за одиницю, включно з нульовою', async () => {
+    const prices = [
+      { cost_price: '378.50', product: { cost_price: 400, currency: 'UAH' } },
+      { cost_price: null, product: { cost_price: '12.75', currency: 'EUR' } },
+      { cost_price: 0, product: { cost_price: 15 } },
+      { cost_price: null },
+    ];
+    await open({ ...order, currency: 'USD', items: prices.map((price, index) => ({
+      ...order.items[0], id: index + 1, price: 799, qty: 3, ...price,
+    })) });
+
+    const shown = view.findAll('.dispatch-item').map(item => {
+      const label = item.findAll('dt').find(term => term.text() === 'Закупівельна ціна');
+      return label.element.nextElementSibling.textContent.trim().replace(/\s+/gu, ' ');
+    });
+    const unitPrice = (value, currency) => value.toLocaleString('uk-UA', { style: 'currency', currency }).replace(/\s+/gu, ' ') + ' / шт.';
+    expect(shown).toEqual([unitPrice(378.50, 'UAH'), unitPrice(12.75, 'EUR'), unitPrice(0, 'USD'), '—']);
+    const draft = new URL(view.get('a.dispatch-send').attributes('href')).searchParams.get('text');
+    expect(draft).not.toContain('378');
+  });
+
   it('копіює фото в оригінальному розмірі, а потім зображення ТТН окремим натисканням', async () => {
     const write = vi.spyOn(navigator.clipboard, 'write').mockImplementation(async ([item]) => {
       await item.getType('image/png');

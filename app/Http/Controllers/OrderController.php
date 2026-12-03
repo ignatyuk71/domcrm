@@ -65,8 +65,8 @@ class OrderController extends Controller
                 'delivery.activeWarehouseStatus',
                 'payment:id,order_id,prepay_amount,currency,method,provider,paid_amount,transaction_id,paid_at',
                 'items' => fn ($q) => $q
-                    ->select('id', 'order_id', 'product_id', 'product_variant_id', 'product_title', 'sku', 'size', 'price', 'qty', 'total')
-                    ->with(['product:id,main_photo_path,color_id', 'product.color:id,name']),
+                    ->select('id', 'order_id', 'product_id', 'product_variant_id', 'product_title', 'sku', 'size', 'price', 'cost_price', 'qty', 'total')
+                    ->with(['product:id,main_photo_path,color_id,cost_price,currency', 'product.color:id,name']),
                 'latestFiscalReceipt' => fn ($q) => $q->select(
                     'fiscal_receipts.id',
                     'fiscal_receipts.order_id',

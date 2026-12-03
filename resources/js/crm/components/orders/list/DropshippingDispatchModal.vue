@@ -5,6 +5,7 @@ import http from '@/crm/api/http';
 import Toast from '@/crm/components/ui/Toast.vue';
 import { useToast } from '@/crm/composables/useToast';
 import { copyPng, imageAsPng } from '@/crm/utils/clipboardImage';
+import { formatCurrency } from '@/crm/utils/orderDisplay';
 import { waybillAsPng, waybillViewport } from '@/crm/utils/waybillImage';
 
 const props = defineProps({
@@ -59,6 +60,12 @@ const items = computed(() => (props.order.items || []).map(item => {
 let trigger;
 let activePdf;
 let waybill;
+
+function purchasePrice(item) {
+  const price = item.cost_price ?? item.product?.cost_price;
+  if (price == null) return '—';
+  return `${formatCurrency(price, item.product?.currency || props.order.currency || 'UAH')} / шт.`;
+}
 
 async function copyAttachment(item) {
   if (copying.value || (!item && !previewReady.value)) return;
@@ -254,6 +261,7 @@ onBeforeUnmount(() => {
                   <dt>Артикул</dt><dd>{{ item.sku || '—' }}</dd>
                   <dt>Розмір</dt><dd>{{ item.size || '—' }}</dd>
                   <dt>Кількість</dt><dd>{{ item.qty }} шт.</dd>
+                  <dt>Закупівельна ціна</dt><dd>{{ purchasePrice(item) }}</dd>
                 </dl>
                 <div v-if="item.photo && !failedPhotos.has(item.photo)" class="photo-actions">
                   <button type="button" class="btn btn-sm copy-image" :disabled="copying" @click="copyAttachment(item)">
