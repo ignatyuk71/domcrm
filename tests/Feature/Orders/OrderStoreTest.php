@@ -120,9 +120,10 @@ class OrderStoreTest extends TestCase
         $this->assertSame(1, Customer::where('phone', '+380991112233')->count());
         $this->assertSame($existing->id, Order::latest('id')->first()->customer_id);
         $existing->refresh();
-        $this->assertSame('Наявний', $existing->first_name);
-        $this->assertSame('Клієнт', $existing->last_name);
-        $this->assertSame('+380991112233', $existing->phone);
+        $this->assertSame('Іван', $existing->first_name);
+        $this->assertSame('Петренко', $existing->last_name);
+        $this->assertSame('buyer@example.com', $existing->email);
+        $this->assertSame('380991112233', $existing->phone_normalized);
     }
 
     public function test_writes_phone_normalized_on_create(): void
@@ -153,10 +154,9 @@ class OrderStoreTest extends TestCase
         $this->assertSame(1, Customer::where('phone_normalized', '380991112233')->count());
         $this->assertSame($existing->id, Order::latest('id')->first()->customer_id);
         $existing->refresh();
-        $this->assertSame('Іван', $existing->first_name);
-        $this->assertSame('Петренко', $existing->last_name);
-        $this->assertSame('buyer@example.com', $existing->email);
-        $this->assertSame('380991112233', $existing->phone_normalized);
+        $this->assertSame('Наявний', $existing->first_name);
+        $this->assertSame('Клієнт', $existing->last_name);
+        $this->assertSame('+380991112233', $existing->phone);
     }
 
     public function test_rejects_warehouse_typed_without_selection(): void
