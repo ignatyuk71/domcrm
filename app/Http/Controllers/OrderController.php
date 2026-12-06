@@ -188,7 +188,11 @@ class OrderController extends Controller
     /** Збереження замовлення разом із покупцем, товарами, доставкою та оплатою. */
     public function store(StoreOrderRequest $request): JsonResponse
     {
-        $order = $this->orders->create($request->validated(), $request->user()?->id);
+        $order = $this->orders->create(
+            $request->validated(),
+            $request->user()?->id,
+            updateExistingCustomerName: true,
+        );
 
         return response()->json([
             'data' => $order->load([

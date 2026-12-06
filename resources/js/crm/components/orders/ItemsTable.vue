@@ -62,10 +62,12 @@
               <div class="d-inline-flex align-items-center bg-light rounded-pill border p-1 stepper-shadow">
                 <button 
                   class="btn btn-icon-xs rounded-circle btn-white text-secondary hover-dark"
-                  @click="item.qty > 1 ? item.qty-- : remove(idx)"
                   type="button"
+                  aria-label="Зменшити кількість"
+                  :disabled="!(item.qty >= 2)"
+                  @click="item.qty--"
                 >
-                  <i :class="item.qty > 1 ? 'bi bi-dash' : 'bi bi-trash3 text-danger'" style="font-size: 0.8rem;"></i>
+                  <i class="bi bi-dash" style="font-size: 0.8rem;" aria-hidden="true"></i>
                 </button>
                 <input 
                   class="form-control border-0 text-center fw-bold bg-transparent p-0 mx-1" 
@@ -102,11 +104,12 @@
 
             <td class="text-end py-3 pe-4 border-bottom-dashed">
               <button 
-                class="btn btn-icon-sm text-secondary opacity-25 hover-opacity-100 hover-danger transition-all" 
-                type="button" 
-                @click="remove(idx)"
+                class="btn btn-icon-sm text-secondary hover-danger transition-all"
+                type="button"
+                :aria-label="`Видалити: ${item.title?.trim() || item.sku || 'позиція без назви'}`"
+                @click="$emit('remove-item', item)"
               >
-                <i class="bi bi-x-lg"></i>
+                <i class="bi bi-trash3" aria-hidden="true"></i>
               </button>
             </td>
           </tr>
@@ -274,12 +277,12 @@
 </template>
 
 <script setup>
-// ... (ВЕСЬ SCRIPT ЗАЛИШАЄТЬСЯ БЕЗ ЗМІН) ...
 import { computed, ref, watch } from 'vue';
 import http from '@/crm/api/http';
 import { searchProducts } from '@/crm/api/products';
 
 const model = defineModel({ type: Array, default: () => [] });
+defineEmits(['remove-item']);
 const props = defineProps({
   currency: { type: String, default: 'UAH' },
   prepayAmount: { type: Number, default: 0 },
@@ -409,10 +412,6 @@ async function fetchProducts(reset = false) {
     loadingProducts.value = false;
     loadingMore.value = false;
   }
-}
-
-function remove(idx) {
-  model.value.splice(idx, 1);
 }
 
 function buildImageUrl(p) {

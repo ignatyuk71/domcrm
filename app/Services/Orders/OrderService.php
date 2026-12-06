@@ -25,9 +25,12 @@ class OrderService
     }
 
     /** Створити замовлення з товарами, оплатою, доставкою. */
-    public function create(array $data, ?int $managerId = null): Order
-    {
-        return DB::transaction(function () use ($data, $managerId) {
+    public function create(
+        array $data,
+        ?int $managerId = null,
+        bool $updateExistingCustomerName = false,
+    ): Order {
+        return DB::transaction(function () use ($data, $managerId, $updateExistingCustomerName) {
             // Клієнт: шукаємо за телефоном або створюємо нового
             $customer = null;
             $phone = trim($data['customer']['phone'] ?? '');
@@ -38,8 +41,20 @@ class OrderService
                 $customer = Customer::where('phone_normalized', $normalized)->first()
                     ?? Customer::where('phone', $phone)->first();
                 if ($customer) {
+                    if ($updateExistingCustomerName) {
+                        foreach (['first_name', 'last_name'] as $field) {
+                            $name = trim($data['customer'][$field] ?? '');
+                            if ($name !== '') {
+                                $customer->{$field} = $name;
+                            }
+                        }
+                    }
+
                     if (! $customer->phone_normalized) {
-                        $customer->update(['phone_normalized' => $normalized]);
+                        $customer->phone_normalized = $normalized;
+                    }
+                    if ($customer->isDirty()) {
+                        $customer->save();
                     }
                 } else {
                     $customer = Customer::create([

@@ -20,6 +20,7 @@ class InboxOrderFromChatTest extends TestCase
     public function test_it_creates_an_order_for_the_requested_dialogue_and_uses_its_channel(): void
     {
         $operator = User::factory()->create(['role' => User::ROLE_OPERATOR, 'is_active' => true]);
+        $existingCustomer = Customer::create(['first_name' => 'Микола', 'phone' => '+380991112233']);
         $buyer = Customer::create(['first_name' => 'Олена', 'phone' => '+380992223344']);
         $origin = $this->conversation('origin', 'instagram');
         $other = $this->conversation('other', 'facebook', $buyer);
@@ -32,6 +33,8 @@ class InboxOrderFromChatTest extends TestCase
 
         $this->assertSame($operator->id, $order->manager_id);
         $this->assertSame('instagram', $order->source);
+        $this->assertSame($existingCustomer->id, $order->customer_id);
+        $this->assertSame('Микола', $existingCustomer->fresh()->first_name);
         $this->assertSame($order->customer_id, $origin->contact()->firstOrFail()->customer_id);
         $this->assertSame('order', $origin->fresh()->chatStatus->code);
         $this->assertSame($buyer->id, $other->contact()->firstOrFail()->customer_id);

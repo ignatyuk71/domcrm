@@ -1,4 +1,31 @@
 {
+  "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff": {
+    "file": "assets/bootstrap-icons-BeopsB42.woff",
+    "src": "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff"
+  },
+  "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff2": {
+    "file": "assets/bootstrap-icons-mSm7cUeB.woff2",
+    "src": "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff2"
+  },
+  "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/pdfjs-dist/legacy/build/pdf.mjs": {
+    "file": "assets/pdf-C2_sJa3b.js",
+    "name": "pdf",
+    "src": "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/pdfjs-dist/legacy/build/pdf.mjs",
+    "isDynamicEntry": true
+  },
+  "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs": {
+    "file": "assets/pdf.worker.min-Dr1KORA9.js",
+    "src": "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs"
+  },
+  "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/vue/dist/vue.runtime.esm-bundler.js": {
+    "file": "assets/vue.runtime.esm-bundler-B6qRkhnP.js",
+    "name": "vue.runtime.esm-bundler",
+    "src": "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/vue/dist/vue.runtime.esm-bundler.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_runtime-dom.esm-bundler-eBrbBLDK.js"
+    ]
+  },
   "_DateRangePicker-Bld3a7ri.js": {
     "file": "assets/DateRangePicker-Bld3a7ri.js",
     "name": "DateRangePicker",
@@ -36,38 +63,11 @@
     "file": "assets/runtime-dom.esm-bundler-eBrbBLDK.js",
     "name": "runtime-dom.esm-bundler"
   },
-  "_workTimeApi-CrYFHix7.js": {
-    "file": "assets/workTimeApi-CrYFHix7.js",
+  "_workTimeApi-CnxOdg-z.js": {
+    "file": "assets/workTimeApi-CnxOdg-z.js",
     "name": "workTimeApi",
     "imports": [
       "resources/js/crm/index.js"
-    ]
-  },
-  "node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff": {
-    "file": "assets/bootstrap-icons-BeopsB42.woff",
-    "src": "node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff"
-  },
-  "node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff2": {
-    "file": "assets/bootstrap-icons-mSm7cUeB.woff2",
-    "src": "node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff2"
-  },
-  "node_modules/pdfjs-dist/legacy/build/pdf.mjs": {
-    "file": "assets/pdf-C2_sJa3b.js",
-    "name": "pdf",
-    "src": "node_modules/pdfjs-dist/legacy/build/pdf.mjs",
-    "isDynamicEntry": true
-  },
-  "node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs": {
-    "file": "assets/pdf.worker.min-Dr1KORA9.js",
-    "src": "node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs"
-  },
-  "node_modules/vue/dist/vue.runtime.esm-bundler.js": {
-    "file": "assets/vue.runtime.esm-bundler-B6qRkhnP.js",
-    "name": "vue.runtime.esm-bundler",
-    "src": "node_modules/vue/dist/vue.runtime.esm-bundler.js",
-    "isDynamicEntry": true,
-    "imports": [
-      "_runtime-dom.esm-bundler-eBrbBLDK.js"
     ]
   },
   "resources/css/app.css": {
@@ -99,14 +99,14 @@
     ],
     "dynamicImports": [
       "resources/js/team.js",
-      "node_modules/vue/dist/vue.runtime.esm-bundler.js",
+      "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/vue/dist/vue.runtime.esm-bundler.js",
       "resources/js/crm/components/ui/FlashToast.vue",
-      "node_modules/vue/dist/vue.runtime.esm-bundler.js",
+      "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/vue/dist/vue.runtime.esm-bundler.js",
       "resources/js/crm/components/ui/PageToast.vue",
       "resources/js/aiSettings.js",
-      "node_modules/vue/dist/vue.runtime.esm-bundler.js",
+      "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/vue/dist/vue.runtime.esm-bundler.js",
       "resources/js/crm/components/ui/PageToast.vue",
-      "node_modules/vue/dist/vue.runtime.esm-bundler.js",
+      "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/vue/dist/vue.runtime.esm-bundler.js",
       "resources/js/crm/components/ui/GptAuthNotice.vue"
     ],
     "css": [
@@ -151,7 +151,7 @@
     ]
   },
   "resources/js/crm/index.js": {
-    "file": "assets/index-qQYzAqHW.js",
+    "file": "assets/index-DiJidiYM.js",
     "name": "index",
     "src": "resources/js/crm/index.js",
     "isEntry": true,
@@ -161,7 +161,7 @@
       "_Toast-DZG9-23Y.js"
     ],
     "dynamicImports": [
-      "node_modules/pdfjs-dist/legacy/build/pdf.mjs",
+      "../../../Users/ihnatiuk_myhailo/DOM-CRM/domcrm/node_modules/pdfjs-dist/legacy/build/pdf.mjs",
       "resources/js/crm/pages/analytics/SalesAnalyticsPage.vue",
       "resources/js/crm/pages/inventory/SoleInventoryPage.vue",
       "resources/js/crm/pages/costs/ProductionCostPage.vue",
@@ -173,14 +173,14 @@
       "resources/js/crm/pages/marketing/MarketResearchPage.vue"
     ],
     "css": [
-      "assets/index-CLeommcp.css"
+      "assets/index-CU0LEbUJ.css"
     ],
     "assets": [
       "assets/pdf.worker.min-Dr1KORA9.js"
     ]
   },
   "resources/js/crm/pages/analytics/SalesAnalyticsPage.vue": {
-    "file": "assets/SalesAnalyticsPage-MuX1IVc3.js",
+    "file": "assets/SalesAnalyticsPage-CKU4FPiA.js",
     "name": "SalesAnalyticsPage",
     "src": "resources/js/crm/pages/analytics/SalesAnalyticsPage.vue",
     "isDynamicEntry": true,
@@ -196,7 +196,7 @@
     ]
   },
   "resources/js/crm/pages/costs/ProductionCostPage.vue": {
-    "file": "assets/ProductionCostPage-DZpXx9MC.js",
+    "file": "assets/ProductionCostPage-TVfJGZW8.js",
     "name": "ProductionCostPage",
     "src": "resources/js/crm/pages/costs/ProductionCostPage.vue",
     "isDynamicEntry": true,
@@ -214,7 +214,7 @@
     ]
   },
   "resources/js/crm/pages/expenses/ExpensesPage.vue": {
-    "file": "assets/ExpensesPage-COnnuJSa.js",
+    "file": "assets/ExpensesPage-D7qvRGWd.js",
     "name": "ExpensesPage",
     "src": "resources/js/crm/pages/expenses/ExpensesPage.vue",
     "isDynamicEntry": true,
@@ -230,7 +230,7 @@
     ]
   },
   "resources/js/crm/pages/finance/NovaPayPage.vue": {
-    "file": "assets/NovaPayPage-Gcnsu5dr.js",
+    "file": "assets/NovaPayPage-DraDTibY.js",
     "name": "NovaPayPage",
     "src": "resources/js/crm/pages/finance/NovaPayPage.vue",
     "isDynamicEntry": true,
@@ -245,7 +245,7 @@
     ]
   },
   "resources/js/crm/pages/inventory/SoleInventoryPage.vue": {
-    "file": "assets/SoleInventoryPage-C5AegJsC.js",
+    "file": "assets/SoleInventoryPage-D5HdRfbU.js",
     "name": "SoleInventoryPage",
     "src": "resources/js/crm/pages/inventory/SoleInventoryPage.vue",
     "isDynamicEntry": true,
@@ -260,7 +260,7 @@
     ]
   },
   "resources/js/crm/pages/marketing/MarketResearchPage.vue": {
-    "file": "assets/MarketResearchPage-Cy9ocE2G.js",
+    "file": "assets/MarketResearchPage-BCZqEkAK.js",
     "name": "MarketResearchPage",
     "src": "resources/js/crm/pages/marketing/MarketResearchPage.vue",
     "isDynamicEntry": true,
@@ -275,7 +275,7 @@
     ]
   },
   "resources/js/crm/pages/settings/SettingsTelegramPage.vue": {
-    "file": "assets/SettingsTelegramPage-PNri1LK_.js",
+    "file": "assets/SettingsTelegramPage-DG-fGcni.js",
     "name": "SettingsTelegramPage",
     "src": "resources/js/crm/pages/settings/SettingsTelegramPage.vue",
     "isDynamicEntry": true,
@@ -290,7 +290,7 @@
     ]
   },
   "resources/js/crm/pages/settings/SettingsWorkPayrollPage.vue": {
-    "file": "assets/SettingsWorkPayrollPage-J4zVJAGW.js",
+    "file": "assets/SettingsWorkPayrollPage-BdAxnFXL.js",
     "name": "SettingsWorkPayrollPage",
     "src": "resources/js/crm/pages/settings/SettingsWorkPayrollPage.vue",
     "isDynamicEntry": true,
@@ -298,7 +298,7 @@
       "_runtime-dom.esm-bundler-eBrbBLDK.js",
       "_Toast-DZG9-23Y.js",
       "resources/js/crm/index.js",
-      "_workTimeApi-CrYFHix7.js",
+      "_workTimeApi-CnxOdg-z.js",
       "_index-BXicX9F6.js"
     ],
     "css": [
@@ -306,13 +306,13 @@
     ]
   },
   "resources/js/crm/pages/work-time/WorkTimePage.vue": {
-    "file": "assets/WorkTimePage-Cob2Q3MS.js",
+    "file": "assets/WorkTimePage-DYtfZlsV.js",
     "name": "WorkTimePage",
     "src": "resources/js/crm/pages/work-time/WorkTimePage.vue",
     "isDynamicEntry": true,
     "imports": [
       "_runtime-dom.esm-bundler-eBrbBLDK.js",
-      "_workTimeApi-CrYFHix7.js",
+      "_workTimeApi-CnxOdg-z.js",
       "_Toast-DZG9-23Y.js",
       "resources/js/crm/index.js",
       "_index-BXicX9F6.js"

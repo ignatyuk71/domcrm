@@ -82,9 +82,17 @@
                   v-model="form.items"
                   :class="{ 'border-danger': itemsError }"
                   :aria-invalid="Boolean(itemsError)"
+                  @remove-item="removeItem"
                   :currency="form.meta.currency"
                   :prepay-amount="prepayAmount"
                   :prepay-enabled="form.payment.method === 'prepay'"
+                />
+                <OrderRemovedItems
+                  v-if="removedItems.length"
+                  :entries="removedItems"
+                  :disabled="loading"
+                  class="mt-3"
+                  @restore="restoreItem"
                 />
                 <div v-if="itemsError" class="text-danger small mt-2">
                   <i class="bi bi-exclamation-circle me-1"></i>{{ itemsError }}
@@ -110,18 +118,26 @@
       <div v-if="confirmOpen">
         <div class="modal-backdrop fade show bg-dark bg-opacity-50" style="backdrop-filter: blur(4px);"></div>
         <div class="modal fade show d-block" tabindex="-1" @click.self="closeConfirm">
-          <div class="modal-dialog modal-dialog-centered modal-sm">
+          <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-sm">
             <div class="modal-content border-0 shadow-lg rounded-4">
               <div class="modal-body text-center p-4">
                 <div class="mb-3 d-inline-flex align-items-center justify-content-center rounded-circle bg-primary bg-opacity-10 text-primary" style="width: 60px; height: 60px;">
                   <i class="bi bi-save fs-2"></i>
                 </div>
                 <h5 class="mb-2 fw-bold">Зберегти замовлення?</h5>
-                <p class="text-muted small mb-4">
-                  {{ deletedItemIds.length
-                    ? `Після збереження вибрані позиції буде остаточно видалено. Кількість: ${deletedItemIds.length}.`
-                    : 'Перевірте дані. Після збереження ви будете перенаправлені до списку.' }}
+                <p v-if="hasSavedRemovedItems" class="text-muted small mb-3">
+                  Після збереження вибрані позиції буде остаточно видалено. Кількість: {{ savedRemovedItems.length }}.
                 </p>
+                <p v-else class="text-muted small mb-4">
+                  Перевірте дані. Після збереження ви будете перенаправлені до списку.
+                </p>
+                <OrderRemovedItems
+                  v-if="hasSavedRemovedItems"
+                  :entries="savedRemovedItems"
+                  :disabled="loading"
+                  class="mb-3"
+                  @restore="restoreItem"
+                />
                 <div class="d-grid gap-2">
                   <button 
                     type="button" 
@@ -130,7 +146,7 @@
                     @click="confirmOrder"
                   >
                     <span v-if="loading" class="spinner-border spinner-border-sm me-1"></span>
-                    {{ loading ? 'Обробка...' : deletedItemIds.length ? 'Зберегти й видалити' : 'Так, зберегти' }}
+                    {{ loading ? 'Обробка...' : hasSavedRemovedItems ? 'Зберегти й видалити' : 'Так, зберегти' }}
                   </button>
                   <button type="button" class="btn btn-light text-muted fw-medium" @click="closeConfirm">
                     Скасувати
@@ -152,6 +168,7 @@ import { createOrder, getOrder, updateOrder } from '@/crm/api/orders';
 import { mapServerDeliveryErrors } from '@/crm/utils/delivery';
 import { validateOrder } from '@/crm/utils/orderValidation';
 import { useToast } from '@/crm/composables/useToast';
+import { useOrderItemRemoval } from '@/crm/composables/useOrderItemRemoval';
 
 import Toast from '@/crm/components/ui/Toast.vue';
 import CustomerBlock from '@/crm/components/orders/CustomerBlock.vue';
@@ -159,6 +176,7 @@ import CustomerOrderHistory from '@/crm/components/orders/CustomerOrderHistory.v
 import OrderStatusHistory from '@/crm/components/orders/OrderStatusHistory.vue';
 import OrderMetaBlock from '@/crm/components/orders/OrderMetaBlock.vue';
 import ItemsTable from '@/crm/components/orders/ItemsTable.vue';
+import OrderRemovedItems from '@/crm/components/orders/OrderRemovedItems.vue';
 import PaymentBlock from '@/crm/components/orders/PaymentBlock.vue';
 import DeliveryBlock from '@/crm/components/orders/DeliveryBlock.vue';
 
@@ -199,12 +217,8 @@ const form = reactive({
   comment_internal: '',
 });
 
-const initialItemIds = ref([]);
-// Чужі позиції, додані після відкриття форми, не потрапляють до списку видалення.
-const deletedItemIds = computed(() => {
-  const currentIds = new Set(form.items.map(item => item.id));
-  return initialItemIds.value.filter(id => !currentIds.has(id));
-});
+const { removedItems, savedRemovedItems, removeItem, restoreItem } = useOrderItemRemoval(form);
+const hasSavedRemovedItems = computed(() => Boolean(props.initialOrderId) && savedRemovedItems.value.length > 0);
 
 // Помилки валідації (підсвічування полів) + toast зі списком причин.
 const deliveryErrors = ref({});
@@ -238,7 +252,7 @@ const payload = computed(() => ({
     qty: item.qty,
     price: item.price,
   })),
-  ...(props.initialOrderId ? { deleted_item_ids: deletedItemIds.value } : {}),
+  ...(props.initialOrderId ? { deleted_item_ids: savedRemovedItems.value.map(({ item }) => item.id) } : {}),
   payment: form.payment.method === 'prepay' ? form.payment : { ...form.payment, prepay_amount: 0 },
   
   // ВАЖЛИВО: Мапимо 'payer' (frontend) -> 'delivery_payer' (DB Model)
@@ -379,7 +393,6 @@ async function loadOrder() {
       total: i.total,
       imageUrl: i.product?.main_photo_path ? `/storage/${i.product.main_photo_path}` : '',
     }));
-    initialItemIds.value = form.items.map(item => item.id).filter(id => id != null);
     
     // 4. Оплата
     const pay = order.payment || {};

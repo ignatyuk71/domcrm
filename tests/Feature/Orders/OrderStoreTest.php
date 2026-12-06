@@ -103,12 +103,13 @@ class OrderStoreTest extends TestCase
         $this->assertSame(125.50, (float) $order->items->first()->cost_price);
     }
 
-    public function test_reuses_existing_customer_by_phone(): void
+    public function test_updates_name_of_existing_customer_found_by_phone(): void
     {
         $existing = Customer::create([
             'first_name' => 'Старий',
             'last_name' => 'Клієнт',
             'phone' => '+380991112233',
+            'email' => 'buyer@example.com',
         ]);
 
         $this->actingAs($this->operator())
@@ -118,6 +119,10 @@ class OrderStoreTest extends TestCase
         // Дублікат клієнта не створюється
         $this->assertSame(1, Customer::where('phone', '+380991112233')->count());
         $this->assertSame($existing->id, Order::latest('id')->first()->customer_id);
+        $existing->refresh();
+        $this->assertSame('Наявний', $existing->first_name);
+        $this->assertSame('Клієнт', $existing->last_name);
+        $this->assertSame('+380991112233', $existing->phone);
     }
 
     public function test_writes_phone_normalized_on_create(): void
@@ -130,21 +135,28 @@ class OrderStoreTest extends TestCase
         $this->assertSame('380991112233', $customer->phone_normalized);
     }
 
-    public function test_dedups_customer_across_phone_formats(): void
+    public function test_dedups_customer_across_phone_formats_and_preserves_blank_names(): void
     {
         $existing = Customer::create([
-            'first_name' => 'Існує', 'phone' => '+380991112233', 'phone_normalized' => '380991112233',
+            'first_name' => 'Наявний', 'last_name' => 'Клієнт',
+            'phone' => '+380991112233', 'phone_normalized' => '380991112233',
         ]);
 
+        $payload = $this->validPayload(['customer' => ['first_name' => '   ', 'phone' => '0991112233']]);
+        unset($payload['customer']['last_name']);
+
         $this->actingAs($this->operator())
-            ->postJson('/orders', $this->validPayload(['customer' => [
-                'first_name' => 'Новий', 'phone' => '0991112233', // інший формат — той самий номер
-            ]]))
+            ->postJson('/orders', $payload)
             ->assertCreated();
 
         // Дубль не створено, замовлення прив'язане до наявного клієнта.
         $this->assertSame(1, Customer::where('phone_normalized', '380991112233')->count());
         $this->assertSame($existing->id, Order::latest('id')->first()->customer_id);
+        $existing->refresh();
+        $this->assertSame('Іван', $existing->first_name);
+        $this->assertSame('Петренко', $existing->last_name);
+        $this->assertSame('buyer@example.com', $existing->email);
+        $this->assertSame('380991112233', $existing->phone_normalized);
     }
 
     public function test_rejects_warehouse_typed_without_selection(): void
